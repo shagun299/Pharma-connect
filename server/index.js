@@ -168,6 +168,14 @@ app.post("/api/auth/logout", (_req, res) => {
 });
 app.get("/api/auth/me", authenticate, (req, res) => res.json({ user: safeUser(req.user) }));
 
+app.patch("/api/profile/language", authenticate, asyncRoute(async (req, res) => {
+  const language = String(req.body?.language || "");
+  const allowed = ["en","hi","ur","bn","mr","gu","pa","ta","te","kn","ml","or","as"];
+  if (!allowed.includes(language)) return res.status(400).json({ error: "Choose a supported language." });
+  await pool.query("UPDATE users SET preferred_language=$1,updated_at=NOW() WHERE id=$2",[language,req.user.id]);
+  res.json({ ok:true, language });
+}));
+
 app.get("/api/overview", authenticate, asyncRoute(async (req, res) => {
   const id = req.user.id;
   if (req.user.role === "retailer") {
@@ -256,6 +264,7 @@ app.post("/api/requests", authenticate, requireRole("retailer"), requireActive, 
 }));
 
 app.get("/api/requests", authenticate, asyncRoute(async (req, res) => {
+  if (req.user.role === "supplier" && req.user.status !== "active") return res.status(403).json({ error: "Your business must be verified before viewing requests." });
   let result;
   if (req.user.role === "retailer") {
     result = await pool.query(
@@ -361,9 +370,9 @@ app.get("/api/requests/:id/quotations", authenticate, requireRole("retailer"), a
   if (!owner.rowCount) return res.status(404).json({ error: "Request not found." });
   const result = await pool.query(
     "SELECT q.id,q.supplier_id,q.delivery_charge,q.eta_text,q.valid_until,q.notes,q.created_at,b.business_name,b.city," +
-    "COALESCE(json_agg(json_build_object('requestItemId',qi.request_item_id,'quantityAvailable',qi.quantity_available,'unitPrice',qi.unit_price,'notes',qi.notes)) " +
+    "COALESCE(json_agg(json_build_object('requestItemId',qi.request_item_id,'quantityAvailable',qi.quantity_available,'requestedQuantity',pri.quantity,'unitPrice',qi.unit_price,'notes',qi.notes)) " +
     "FILTER (WHERE qi.id IS NOT NULL),'[]') AS items FROM quotations q JOIN business_profiles b ON b.user_id=q.supplier_id " +
-    "LEFT JOIN quotation_items qi ON qi.quotation_id=q.id WHERE q.request_id=$1 GROUP BY q.id,b.business_name,b.city ORDER BY q.created_at DESC",
+    "LEFT JOIN quotation_items qi ON qi.quotation_id=q.id LEFT JOIN purchase_request_items pri ON pri.id=qi.request_item_id WHERE q.request_id=$1 GROUP BY q.id,b.business_name,b.city ORDER BY q.created_at DESC",
     [req.params.id]
   );
   const quotes = result.rows.map((q) => ({
@@ -462,7 +471,7 @@ app.get("/api/orders", authenticate, asyncRoute(async (req, res) => {
   const values = req.user.role === "admin" ? [] : [req.user.id];
   const result = await pool.query(
     "SELECT o.*,rb.business_name AS retailer_business,sb.business_name AS supplier_business," +
-    "COALESCE(json_agg(json_build_object('productName',m.product_name,'strength',m.strength,'packSize',m.pack_size,'quantity',oi.quantity,'unitPrice',oi.unit_price,'batchNumber',oi.batch_number,'expiryDate',oi.expiry_date)) " +
+    "COALESCE(json_agg(json_build_object('requestItemId',oi.request_item_id,'medicineId',oi.medicine_id,'productName',m.product_name,'strength',m.strength,'packSize',m.pack_size,'quantity',oi.quantity,'unitPrice',oi.unit_price,'batchNumber',oi.batch_number,'expiryDate',oi.expiry_date)) " +
     "FILTER (WHERE oi.id IS NOT NULL),'[]') AS items " +
     "FROM orders o LEFT JOIN business_profiles rb ON rb.user_id=o.retailer_id " +
     "LEFT JOIN business_profiles sb ON sb.user_id=o.supplier_id LEFT JOIN order_items oi ON oi.order_id=o.id " +
