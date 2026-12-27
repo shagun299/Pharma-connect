@@ -13,5 +13,8 @@ jobs:
         with:
           node-version: 26
       - run: npm install --no-audit --no-fund
+      - run: node --check server/index.js
+      - run: node --check server/db.js
+      - run: node --check server/create-admin.js
       - run: npm test
       - run: npm run build
