@@ -5,7 +5,10 @@ import {buildReorderCart,buildSupplierAllocations,getInventoryFlags,getRemaining
 const today=new Date("2026-12-27T12:00:00.000Z");
 
 test("flags low, expired, and soon-to-expire inventory",()=>{
-  assert.equal(getInventoryFlags({available_qty:2,expiry_date:"2027-02-01"},today).status,"low_stock");
+  const lowAndSoon=getInventoryFlags({available_qty:2,expiry_date:"2027-02-01"},today);
+  assert.equal(lowAndSoon.lowStock,true);
+  assert.equal(lowAndSoon.expiring,true);
+  assert.equal(lowAndSoon.status,"expiring");
   assert.equal(getInventoryFlags({available_qty:20,expiry_date:"2026-12-01"},today).status,"expired");
   assert.equal(getInventoryFlags({available_qty:20,expiry_date:"2027-02-01"},today).status,"expiring");
   assert.equal(getInventoryFlags({available_qty:20},today).status,"healthy");
