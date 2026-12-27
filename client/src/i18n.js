@@ -36,6 +36,9 @@ const maps = Object.fromEntries(Object.entries(data).map(([language,values]) => 
   language, Object.fromEntries(keys.map((key,index) => [key,values[index]]))
 ]));
 
+export const translationKeys = keys;
+export const translationMaps = maps;
+
 export function translate(language,key) {
   return (maps[language] && maps[language][key]) || maps.en[key] || key;
 }
