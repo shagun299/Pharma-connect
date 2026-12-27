@@ -2,6 +2,8 @@
 
 **One Platform. Multiple Suppliers. Easy Ordering.**
 
+🌐 **Live Website:** [Open Pharma Connect](https://pharma-connect-lhds.onrender.com)
+
 Pharma Connect is a multilingual B2B procurement platform for Indian medical stores and verified medicine wholesalers. Retailers can send one medicine requirement to local suppliers, receive quotations, compare offers, approve supplier allocations, and track separate supplier orders.
 
 ## Product principles
