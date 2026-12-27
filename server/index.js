@@ -412,14 +412,17 @@ app.post("/api/requests/:id/allocate", authenticate, requireRole("retailer"), re
       const prepared = [];
       for (const chosen of allocation.items) {
         const source = allowed.get(chosen.requestItemId);
-        const qty = Number(chosen.quantity);
-        if (!source || !Number.isInteger(qty) || qty < 1 || qty > Number(source.quantity_available)) throw new Error("A selected quantity exceeds the quoted availability.");
+        const selectedQty = Number(chosen.quantity);
+        if (!source || !Number.isInteger(selectedQty) || selectedQty < 1) throw new Error("Enter a valid quantity for every selected medicine.");
         const already = await client.query(
           "SELECT COALESCE(SUM(oi.quantity),0)::int AS qty FROM order_items oi JOIN orders o ON o.id=oi.order_id " +
           "WHERE o.parent_request_id=$1 AND oi.request_item_id=$2 AND o.status<>'cancelled'",
           [req.params.id,chosen.requestItemId]
         );
-        if (Number(already.rows[0].qty) + qty > Number(source.requested_quantity)) throw new Error("A medicine quantity is already allocated to another supplier.");
+        const remainingQty = Number(source.requested_quantity) - Number(already.rows[0].qty);
+        const qty = Math.min(selectedQty,remainingQty);
+        if (qty < 1) throw new Error("The requested quantity for this medicine has already been allocated.");
+        if (qty > Number(source.quantity_available)) throw new Error("The selected quantity exceeds the supplier's quoted availability.");
         const stock = await client.query(
           "SELECT id,available_qty,batch_number,expiry_date FROM inventory WHERE supplier_id=$1 AND medicine_id=$2 AND available_qty>0 " +
           "ORDER BY expiry_date ASC NULLS LAST,updated_at ASC FOR UPDATE",
@@ -457,7 +460,15 @@ app.post("/api/requests/:id/allocate", authenticate, requireRole("retailer"), re
       created.push(createdOrder.rows[0]);
     }
     if (!created.length) throw new Error("No valid supplier allocation was provided.");
-    await client.query("UPDATE purchase_requests SET status='partially_allocated',updated_at=NOW() WHERE id=$1",[req.params.id]);
+    const completion = await client.query(
+      "SELECT BOOL_AND(COALESCE(a.allocated,0)>=pri.quantity) AS fulfilled FROM purchase_request_items pri " +
+      "LEFT JOIN (SELECT oi.request_item_id,SUM(oi.quantity)::int AS allocated FROM order_items oi " +
+      "JOIN orders o ON o.id=oi.order_id WHERE o.parent_request_id=$1 AND o.status<>'cancelled' GROUP BY oi.request_item_id) a " +
+      "ON a.request_item_id=pri.id WHERE pri.request_id=$1",
+      [req.params.id]
+    );
+    const nextStatus = completion.rows[0]?.fulfilled ? "fulfilled" : "partially_allocated";
+    await client.query("UPDATE purchase_requests SET status=$1,updated_at=NOW() WHERE id=$2",[nextStatus,req.params.id]);
     await client.query("COMMIT");
     res.status(201).json({ orders:created });
   } catch (error) {
@@ -552,6 +563,10 @@ app.patch("/api/admin/users/:id/status", authenticate, requireRole("admin"), asy
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    const business = await client.query("SELECT drug_license_number FROM business_profiles WHERE user_id=$1 FOR UPDATE",[req.params.id]);
+    if (status === "active" && (!business.rowCount || !String(business.rows[0].drug_license_number || "").trim())) {
+      throw new Error("A drug licence number must be recorded before activating this business.");
+    }
     const result = await client.query("UPDATE users SET status=$1,updated_at=NOW() WHERE id=$2 AND role<>'admin' RETURNING id",[status,req.params.id]);
     if (!result.rowCount) throw new Error("Business account not found.");
     const verification = status === "active" ? "verified" : status === "suspended" ? "rejected" : "pending";
