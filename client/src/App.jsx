@@ -276,10 +276,10 @@ export default function App() {
   const pending=user.role!=="admin"&&user.status!=="active";
   const title=nav.find((item)=>item[0]===tab)?.[2]||"dashboard";
 
-  return <div className="app-shell">
+  return <div className={"app-shell role-"+user.role}>
     <aside className="sidebar">
       <Brand/>
-      <div className="side-label">{t("dashboard")}</div>
+      <div className="side-label">WORKSPACE</div><div className="sidebar-role">{user.role==="retailer"?"Medical store":user.role==="supplier"?"Wholesaler account":"Platform administrator"}</div>
       <nav>{nav.map(([id,icon,key])=><button type="button" key={id} className={"nav-item "+(tab===id?"active":"")} onClick={()=>{setTab(id);setSelectedRequest(null);}}><Icon name={icon}/><span>{t(key)}</span></button>)}</nav>
       <div className="sidebar-bottom"><div className="user-mini"><span className="avatar">{(user.fullName||"P").slice(0,1).toUpperCase()}</span><div><strong>{user.fullName}</strong><small>{user.role==="retailer"?t("retailer"):user.role==="supplier"?t("supplier"):"Admin"}</small></div></div><button type="button" className="nav-item logout-btn" onClick={logout}><Icon name="logout"/><span>{t("logout")}</span></button></div>
     </aside>
@@ -292,13 +292,49 @@ export default function App() {
       {notice&&<div className="alert alert-success"><Icon name="check"/><span>{notice}</span><button type="button" className="alert-close" onClick={()=>setNotice("")}><Icon name="close" size={15}/></button></div>}
       {error&&<div className="alert alert-error"><span>{error}</span><button type="button" className="alert-close" onClick={()=>setError("")}><Icon name="close" size={15}/></button></div>}
 
-      {tab==="dashboard"&&<section className="page-content">
-        <div className="welcome-row"><div><h2>{t("welcome")}, {user.fullName.split(" ")[0]}.</h2><p>{t("subtitle")}</p></div>{user.role==="retailer"&&<button className="btn btn-primary" onClick={()=>setTab("order")}><Icon name="plus" size={16}/>{t("orderMedicines")}</button>}</div>
-        <div className="stat-grid">
-          {(user.role==="retailer"?[[t("myRequests"),overview.openRequests||0,"list"],[t("activeOrders"),overview.activeOrders||0,"box"],[t("verifiedSuppliers"),overview.verifiedSuppliers||0,"store"]]:user.role==="supplier"?[[t("newRequests"),overview.newRequests||0,"list"],[t("requests"),overview.quotations||0,"order"],[t("activeOrders"),overview.activeOrders||0,"box"]]:[[t("pendingBusinesses"),overview.pendingBusinesses||0,"users"],[t("requests"),overview.requests||0,"list"],[t("myOrders"),overview.orders||0,"box"]]).map(([label,value,icon])=><div className="stat-card" key={label}><span className="stat-icon"><Icon name={icon} size={17}/></span><span className="stat-label">{label}</span><strong>{value}</strong></div>)}
+      {tab==="dashboard"&&<section className="page-content dashboard-page">
+        <div className={"dashboard-hero "+user.role+"-hero"}>
+          <div className="dashboard-hero-copy">
+            <span className="hero-kicker"><Icon name={user.role==="retailer"?"store":user.role==="supplier"?"truck":"shield"} size={15}/>{user.role==="retailer"?"RETAILER WORKSPACE":user.role==="supplier"?"WHOLESALER WORKSPACE":"ADMINISTRATION"}</span>
+            <h2>{user.role==="retailer"?"Namaste, "+user.fullName.split(" ")[0]+".":user.role==="supplier"?"Welcome back, "+user.fullName.split(" ")[0]+".":"Good to see you, "+user.fullName.split(" ")[0]+"."}</h2>
+            <p>{user.role==="retailer"?"Find the medicines your store needs, compare trusted suppliers and keep every order moving.":user.role==="supplier"?"Manage incoming medicine requests, keep your stock current and stay on top of deliveries.":"Keep business accounts verified, medicine records organized and platform activity in view."}</p>
+            <div className="hero-actions">
+              {user.role==="retailer"?<><button type="button" className="btn btn-primary" onClick={()=>setTab("order")}><Icon name="plus" size={16}/> {t("orderMedicines")}</button><button type="button" className="btn btn-soft" onClick={()=>setTab("requests")}>Compare quotations <Icon name="arrow" size={15}/></button></>:user.role==="supplier"?<><button type="button" className="btn btn-primary" onClick={()=>setTab("requests")}>View new requests <Icon name="arrow" size={15}/></button><button type="button" className="btn btn-soft" onClick={()=>setTab("stock")}>Update stock <Icon name="box" size={15}/></button></>:<><button type="button" className="btn btn-primary" onClick={()=>setTab("verification")}>Review businesses <Icon name="arrow" size={15}/></button><button type="button" className="btn btn-soft" onClick={()=>setTab("catalogue")}>Manage medicines <Icon name="plus" size={15}/></button></>}
+            </div>
+          </div>
+          <div className="hero-visual" aria-hidden="true">
+            <div className="hero-orbit orbit-one"></div><div className="hero-orbit orbit-two"></div>
+            <div className="hero-symbol"><Icon name={user.role==="retailer"?"store":user.role==="supplier"?"truck":"shield"} size={42}/></div>
+            <div className="hero-float hero-float-top"><span className="float-dot"></span>{user.role==="retailer"?"Trusted suppliers":user.role==="supplier"?"New requests":"Verified businesses"}</div>
+            <div className="hero-float hero-float-bottom"><Icon name="check" size={14}/>{user.role==="retailer"?"Easy medicine ordering":user.role==="supplier"?"Stock & order control":"Platform overview"}</div>
+          </div>
         </div>
-        <div className="section-heading"><div><h3>{t("recent")}</h3><p>{t(user.role==="supplier"?"newRequests":"myOrders")}</p></div><button className="text-button" onClick={()=>setTab(user.role==="supplier"?"requests":user.role==="admin"?"verification":"orders")}>{t("requests")} <Icon name="arrow" size={14}/></button></div>
-        {orders.length===0&&requests.length===0?<Empty text={t("noRequests")}/>:<div className="simple-list">{(user.role==="supplier"?requests.slice(0,5):orders.slice(0,5)).map((item)=><div className="list-row" key={item.id}><span className="list-icon"><Icon name={user.role==="supplier"?"list":"box"}/></span><div className="list-main"><strong>{user.role==="supplier"?item.request_number:item.order_number}</strong><small>{user.role==="supplier"?(item.retailer_business||item.retailer_name):item.supplier_business}</small></div><Status value={item.status}/></div>)}</div>}
+
+        <div className="stat-grid dashboard-stats">
+          {(user.role==="retailer"?[[t("myRequests"),overview.openRequests||0,"list"],[t("activeOrders"),overview.activeOrders||0,"box"],[t("verifiedSuppliers"),overview.verifiedSuppliers||0,"store"]]:user.role==="supplier"?[[t("newRequests"),overview.newRequests||0,"list"],[t("requests"),overview.quotations||0,"order"],[t("activeOrders"),overview.activeOrders||0,"box"]]:[[t("pendingBusinesses"),overview.pendingBusinesses||0,"users"],[t("requests"),overview.requests||0,"list"],[t("myOrders"),overview.orders||0,"box"]]).map(([label,value,icon],index)=><div className={"stat-card stat-card-"+index} key={label}><span className="stat-icon"><Icon name={icon} size={18}/></span><span className="stat-label">{label}</span><strong>{value}</strong><small>{user.role==="admin"?"Current platform total":"From your account"}</small></div>)}
+        </div>
+
+        <div className="dashboard-grid">
+          <section className="panel dashboard-activity">
+            <div className="dashboard-panel-heading"><div><span className="eyebrow">ACTIVITY</span><h3>{user.role==="admin"?"Business verification":user.role==="supplier"?"Incoming medicine requests":"Recent orders"}</h3><p>{user.role==="admin"?"Review businesses waiting for approval.":user.role==="supplier"?"Respond to retailers looking for medicines.":"Keep track of your latest supplier deliveries."}</p></div><button type="button" className="text-button" onClick={()=>setTab(user.role==="admin"?"verification":user.role==="supplier"?"requests":"orders")}>View all <Icon name="arrow" size={14}/></button></div>
+            <div className="activity-list">
+              {user.role==="retailer"&&(orders.length===0?<Empty text={t("noOrders")}/>:orders.slice(0,5).map((item)=><div className="activity-row" key={item.id}><span className="activity-icon"><Icon name="box" size={18}/></span><div className="activity-main"><strong>{item.order_number}</strong><small>{item.supplier_business||"Supplier order"} · {money(item.total_amount)}</small></div><Status value={item.status}/></div>))}
+              {user.role==="supplier"&&(requests.length===0?<Empty text={t("noRequests")}/>:requests.slice(0,5).map((item)=><button type="button" className="activity-row activity-row-button" key={item.id} onClick={()=>{setTab("requests");openRequest(item);}}><span className="activity-icon"><Icon name="list" size={18}/></span><span className="activity-main"><strong>{item.request_number}</strong><small>{item.retailer_business||item.retailer_name||"Medical store"} · {item.item_count||0} items</small></span><Status value={item.status}/><Icon name="arrow" size={15}/></button>))}
+              {user.role==="admin"&&(users.filter((item)=>item.status!=="active").length===0?<Empty text="No businesses are waiting for review."/>:users.filter((item)=>item.status!=="active").slice(0,5).map((item)=><div className="activity-row" key={item.id}><span className="activity-icon"><Icon name={item.role==="supplier"?"store":"users"} size={18}/></span><div className="activity-main"><strong>{item.business_name||item.full_name}</strong><small>{item.role==="supplier"?"Wholesaler":"Medical store"} · {item.city} · {item.drug_license_number||"Licence not entered"}</small></div><Status value={item.status}/><button type="button" className="btn btn-outline btn-small" onClick={()=>setTab("verification")}>Review</button></div>))}
+            </div>
+          </section>
+
+          <aside className="dashboard-aside">
+            <section className="panel quick-panel">
+              <div className="quick-panel-heading"><span className="eyebrow">QUICK ACCESS</span><h3>{user.role==="retailer"?"What would you like to do?":user.role==="supplier"?"Manage your business":"Platform controls"}</h3></div>
+              {user.role==="retailer"?<><button type="button" className="quick-action" onClick={()=>setTab("order")}><span className="quick-action-icon"><Icon name="plus"/></span><span><strong>Order medicines</strong><small>Build a new medicine request</small></span><Icon name="arrow" size={15}/></button><button type="button" className="quick-action" onClick={()=>setTab("requests")}><span className="quick-action-icon"><Icon name="list"/></span><span><strong>Compare quotations</strong><small>See supplier prices and availability</small></span><Icon name="arrow" size={15}/></button><button type="button" className="quick-action" onClick={()=>setTab("suppliers")}><span className="quick-action-icon"><Icon name="store"/></span><span><strong>Find suppliers</strong><small>View connected wholesalers</small></span><Icon name="arrow" size={15}/></button></>:user.role==="supplier"?<><button type="button" className="quick-action" onClick={()=>setTab("requests")}><span className="quick-action-icon"><Icon name="list"/></span><span><strong>New requests</strong><small>View retailer medicine lists</small></span><Icon name="arrow" size={15}/></button><button type="button" className="quick-action" onClick={()=>setTab("stock")}><span className="quick-action-icon"><Icon name="box"/></span><span><strong>Update stock</strong><small>Keep quantities and prices current</small></span><Icon name="arrow" size={15}/></button><button type="button" className="quick-action" onClick={()=>setTab("orders")}><span className="quick-action-icon"><Icon name="truck"/></span><span><strong>Manage deliveries</strong><small>Update order progress</small></span><Icon name="arrow" size={15}/></button></>:<><button type="button" className="quick-action" onClick={()=>setTab("verification")}><span className="quick-action-icon"><Icon name="shield"/></span><span><strong>Verify businesses</strong><small>Review retailer and supplier accounts</small></span><Icon name="arrow" size={15}/></button><button type="button" className="quick-action" onClick={()=>setTab("catalogue")}><span className="quick-action-icon"><Icon name="plus"/></span><span><strong>Medicine catalogue</strong><small>Maintain searchable products</small></span><Icon name="arrow" size={15}/></button><button type="button" className="quick-action" onClick={()=>setTab("orders")}><span className="quick-action-icon"><Icon name="box"/></span><span><strong>Monitor orders</strong><small>Review order activity</small></span><Icon name="arrow" size={15}/></button></>}
+            </section>
+            <section className="dashboard-note">
+              <span className="note-icon"><Icon name={user.role==="admin"?"shield":user.role==="supplier"?"truck":"check"} size={19}/></span>
+              <div><strong>{user.role==="admin"?"Verified businesses only":user.role==="supplier"?"Keep stock information current":"Procurement made simpler"}</strong><p>{user.role==="admin"?"Only appropriately verified businesses should transact on the platform.":user.role==="supplier"?"Fresh stock and accurate quotations help retailers make better purchasing decisions.":"Compare supplier offers before choosing how to split your order."}</p></div>
+            </section>
+          </aside>
+        </div>
       </section>}
 
       {tab==="order"&&user.role==="retailer"&&<section className="page-content">
