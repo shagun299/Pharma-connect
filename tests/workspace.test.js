@@ -46,5 +46,5 @@ test("builds a standards-friendly CSV with line breaks and escaped quotes",async
   ]);
   assert.ok(csv.includes('"Medicine","Brand"'));
   assert.ok(csv.includes('"Tablet ""A"""'));
-  assert.equal(csv.split("\\r\\n").length,3);
+  assert.equal(csv.split("\r\n").length,3);
 });
