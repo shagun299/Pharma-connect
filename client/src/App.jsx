@@ -169,7 +169,7 @@ export default function App() {
     const items=requestItems.map((item)=>({
       requestItemId:item.request_item_id,
       quantityAvailable:Number(quoteForm[item.request_item_id]?.qty??item.quantity),
-      unitPrice:Number(quoteForm[item.request_item_id]?.price||0)
+      unitPrice:quoteForm[item.request_item_id]?.price===""||quoteForm[item.request_item_id]?.price==null?NaN:Number(quoteForm[item.request_item_id].price)
     })).filter((item)=>item.quantityAvailable>0);
     if(!items.length||items.some((item)=>!Number.isFinite(item.unitPrice)||item.unitPrice<0)) return setError("Enter a valid quantity and price for at least one medicine.");
     setBusy(true); setError("");
