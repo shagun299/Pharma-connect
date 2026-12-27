@@ -10,18 +10,22 @@ if (!email || !password || password.length < 14) {
 }
 
 try {
-  const hash = await bcrypt.hash(password, 12);
-  await pool.query(
-    "INSERT INTO users (email,password_hash,full_name,role,status) VALUES ($1,$2,$3,'admin','active') ON CONFLICT (email) DO NOTHING",
-    [email, hash, "Pharma Connect Admin"]
-  );
-  const result = await pool.query("SELECT role,status FROM users WHERE email=$1", [email]);
-  if (result.rows[0]?.role !== "admin" || result.rows[0]?.status !== "active") {
-    throw new Error("The configured admin email already belongs to a non-admin or inactive account.");
+  const hash = await bcrypt.hash(password,12);
+  const existing = await pool.query("SELECT id,role FROM users WHERE email=$1",[email]);
+  if (existing.rowCount) {
+    if (existing.rows[0].role !== "admin") {
+      throw new Error("The configured admin email already belongs to a non-admin account. Choose a separate admin email.");
+    }
+    await pool.query("UPDATE users SET password_hash=$1,status='active',updated_at=NOW() WHERE id=$2",[hash,existing.rows[0].id]);
+  } else {
+    await pool.query(
+      "INSERT INTO users (email,password_hash,full_name,role,status) VALUES ($1,$2,$3,'admin','active')",
+      [email,hash,"Pharma Connect Admin"]
+    );
   }
   console.log("Admin account is ready for " + email);
 } catch (error) {
-  console.error("Admin setup failed:", error.message);
+  console.error("Admin setup failed:",error.message);
   process.exitCode = 1;
 } finally {
   await pool.end();
