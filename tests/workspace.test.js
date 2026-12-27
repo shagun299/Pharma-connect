@@ -37,3 +37,14 @@ test("repeats orders and combines batch lines for the same medicine",()=>{
   ]});
   assert.equal(cart.length,1); assert.equal(cart[0].quantity,5); assert.equal(cart[0].id,"m1");
 });
+
+test("builds a standards-friendly CSV with line breaks and escaped quotes",async()=>{
+  const {buildInventoryCsv}=await import("../client/src/workspace.js");
+  const csv=buildInventoryCsv([
+    {product_name:'Tablet "A"',brand_name:"Brand",available_qty:8,unit_price:"12.50"},
+    {product_name:"Capsule B",available_qty:4,unit_price:"8.00"}
+  ]);
+  assert.ok(csv.includes('"Medicine","Brand"'));
+  assert.ok(csv.includes('"Tablet ""A"""'));
+  assert.equal(csv.split("\\r\\n").length,3);
+});

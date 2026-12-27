@@ -51,3 +51,13 @@ export function buildReorderCart(order) {
   }
   return [...merged.values()];
 }
+
+export function buildInventoryCsv(inventory = []) {
+  const columns=["Medicine","Brand","Strength","Pack size","Batch number","Available quantity","Minimum order quantity","Unit price INR","Expiry date"];
+  const rows=inventory.map((item)=>[
+    item.product_name,item.brand_name,item.strength,item.pack_size,item.batch_number,
+    item.available_qty,item.min_order_qty,item.unit_price,item.expiry_date
+  ]);
+  const quote=(value)=>'"'+String(value??"").replaceAll('"','""')+'"';
+  return [columns,...rows].map((row)=>row.map(quote).join(",")).join("\r\n");
+}

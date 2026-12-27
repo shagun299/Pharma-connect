@@ -1,6 +1,6 @@
 import React,{useEffect,useMemo,useState} from "react";
 import {languages,translate} from "./i18n.js";
-import {buildReorderCart,buildSupplierAllocations,getInventoryFlags,getRemainingRequestedQuantity} from "./workspace.js";
+import {buildInventoryCsv,buildReorderCart,buildSupplierAllocations,getInventoryFlags,getRemainingRequestedQuantity} from "./workspace.js";
 
 async function api(url,options={}) {
   const response=await fetch(url,{
@@ -284,11 +284,8 @@ export default function App() {
   }
 
   function exportInventoryCsv() {
-    const columns=["Medicine","Brand","Strength","Pack size","Batch number","Available quantity","Minimum order quantity","Unit price INR","Expiry date"];
-    const rows=inventory.map((item)=>[item.product_name,item.brand_name,item.strength,item.pack_size,item.batch_number,item.available_qty,item.min_order_qty,item.unit_price,item.expiry_date]);
-    const quote=(value)=>'"'+String(value??"").replaceAll('"','""')+'"';
-    const csv=[columns,...rows].map((row)=>row.map(quote).join(",")).join("\\r\\n");
-    const blob=new Blob([csv],{type:"text/csv;charset=utf-8;"});
+    const csv=buildInventoryCsv(inventory);
+    const blob=new Blob(["\\uFEFF",csv],{type:"text/csv;charset=utf-8;"});
     const url=URL.createObjectURL(blob); const link=document.createElement("a");
     link.href=url; link.download="pharma-connect-inventory.csv"; document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
   }
