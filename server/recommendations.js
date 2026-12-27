@@ -6,7 +6,8 @@
 export function rankSupplierQuotes(quotes = []) {
   return [...quotes].map((quote) => {
     const itemTotal = (quote.items || []).reduce((sum, item) => {
-      return sum + Number(item.unitPrice || 0) * Number(item.quantityAvailable || 0);
+      const requested = item.requestedQuantity == null ? Number(item.quantityAvailable || 0) : Number(item.requestedQuantity);
+      return sum + Number(item.unitPrice || 0) * Math.min(Number(item.quantityAvailable || 0), requested);
     }, 0);
     const deliveryCharge = Number(quote.deliveryCharge || 0);
     return {
