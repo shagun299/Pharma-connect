@@ -30,11 +30,22 @@ The initial MVP foundation includes:
 - Retailer-approved supplier-specific order creation.
 - Batch-level stock reservation during order creation.
 - Supplier order status updates.
-- Basic inventory updates and notifications.
+- Inventory health filters for low stock, expired batches, and stock expiring within 90 days.
+- Downloadable wholesaler inventory CSV.
+- Retailer repeat-order shortcut that rebuilds a request from an earlier order.
+- Multi-supplier quotation allocation with per-medicine quantity controls and over-allocation prevention.
+- In-app notifications with unread counts and links to related requests or orders.
 - Multilingual interface and responsive layout.
 - Automated test and production-build workflow.
 
 This is an early MVP foundation, not yet a fully audited production medicine marketplace. Before real transactions, complete licence-review procedures, regulatory review, stock accuracy controls, invoice/record handling, returns, and end-to-end operational testing.
+
+## Helpful daily-work tools
+
+- Retailers can select quantities from multiple supplier quotations and create supplier-specific orders in one approval step. The app prevents allocating more than the requested quantity and the server rechecks stock when orders are created.
+- Retailers can load a previous order into a fresh medicine request; multiple batch lines for the same medicine are combined.
+- Wholesalers can filter stock by low quantity, near expiry, and expired batches, search by medicine or batch, and export inventory as CSV.
+- Retailers, wholesalers, and admins have an in-app notifications inbox with unread markers.
 
 ## Local development
 

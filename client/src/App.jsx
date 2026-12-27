@@ -1,5 +1,6 @@
 import React,{useEffect,useMemo,useState} from "react";
 import {languages,translate} from "./i18n.js";
+import {buildReorderCart,buildSupplierAllocations,getInventoryFlags,getRemainingRequestedQuantity} from "./workspace.js";
 
 async function api(url,options={}) {
   const response=await fetch(url,{
@@ -114,6 +115,10 @@ export default function App() {
   const [selectedRequest,setSelectedRequest]=useState(null);
   const [requestItems,setRequestItems]=useState([]);
   const [quotations,setQuotations]=useState([]);
+  const [allocationPlan,setAllocationPlan]=useState({});
+  const [notifications,setNotifications]=useState([]);
+  const [stockFilter,setStockFilter]=useState("all");
+  const [stockSearch,setStockSearch]=useState("");
   const [query,setQuery]=useState("");
   const [cart,setCart]=useState([]);
   const [authForm,setAuthForm]=useState({fullName:"",email:"",phone:"",password:"",role:"retailer",businessName:"",city:"Meerut",drugLicenseNumber:""});
@@ -138,8 +143,8 @@ export default function App() {
   async function refresh() {
     if(!user) return;
     try {
-      const [o,r,d]=await Promise.all([api("/api/overview"),api("/api/requests"),api("/api/orders")]);
-      setOverview(o); setRequests(r.requests||[]); setOrders(d.orders||[]);
+      const [o,r,d,n]=await Promise.all([api("/api/overview"),api("/api/requests"),api("/api/orders"),api("/api/notifications")]);
+      setOverview(o); setRequests(r.requests||[]); setOrders(d.orders||[]); setNotifications(n.notifications||[]);
       if(user.role==="retailer") {
         const s=await api("/api/suppliers"); setSuppliers(s.suppliers||[]);
       }
@@ -176,7 +181,7 @@ export default function App() {
 
   async function logout() {
     await api("/api/auth/logout",{method:"POST"}).catch(()=>{});
-    setUser(null); setRequests([]); setOrders([]); setCart([]); setTab("dashboard"); setNotice("");
+    setUser(null); setRequests([]); setOrders([]); setCart([]); setNotifications([]); setAllocationPlan({}); setTab("dashboard"); setNotice("");
   }
 
   async function searchMedicines(value) {
@@ -204,7 +209,7 @@ export default function App() {
   }
 
   async function openRequest(request) {
-    setSelectedRequest(request); setError(""); setQuotations([]); setRequestItems([]);
+    setSelectedRequest(request); setError(""); setQuotations([]); setRequestItems([]); setAllocationPlan({});
     try {
       const data=await api("/api/requests/"+request.id);
       setSelectedRequest(data.request); setRequestItems(data.items||[]);
@@ -231,18 +236,61 @@ export default function App() {
     finally { setBusy(false); }
   }
 
-  async function allocateQuote(quote) {
-    const items=quote.items.filter((item)=>Number(item.quantityAvailable)>0).map((item)=>({
-      requestItemId:item.requestItemId,
-      quantity:Math.min(Number(item.quantityAvailable),Number(requestItems.find((r)=>r.request_item_id===item.requestItemId)?.quantity||0))
-    })).filter((item)=>item.quantity>0);
-    if(!items.length) return setError("This supplier has no available quantities for the request.");
-    setBusy(true); setError("");
+  function allocationRemaining(requestItemId,exceptQuoteId=null) {
+    return getRemainingRequestedQuantity(requestItems,quotations,allocationPlan,requestItemId,exceptQuoteId);
+  }
+
+  function updateAllocationQuantity(quote,item,value) {
+    const max=Math.min(Number(item.quantityAvailable||0),allocationRemaining(item.requestItemId,quote.id));
+    const desired=value===""?0:Math.max(0,Math.floor(Number(value)||0));
+    setAllocationPlan((old)=>({...old,[quote.id]:{...(old[quote.id]||{}),[item.requestItemId]:Math.min(max,desired)}}));
+  }
+
+  function fillQuoteRemaining(quote) {
+    const next={...(allocationPlan[quote.id]||{})};
+    for(const item of quote.items||[]) next[item.requestItemId]=Math.min(Number(item.quantityAvailable||0),allocationRemaining(item.requestItemId,quote.id));
+    setAllocationPlan((old)=>({...old,[quote.id]:next}));
+  }
+
+  async function submitAllocationPlan() {
+    if(!selectedRequest) return;
+    const allocations=buildSupplierAllocations(quotations,allocationPlan);
+    if(!allocations.length) return setError("Choose at least one medicine quantity from a supplier quote.");
+    setBusy(true); setError(""); setNotice("");
     try {
-      await api("/api/requests/"+selectedRequest.id+"/allocate",{method:"POST",body:JSON.stringify({allocations:[{quotationId:quote.id,items}]})});
-      setNotice("Supplier order created. You can allocate the remaining medicines to another supplier."); setSelectedRequest(null); await refresh();
+      const result=await api("/api/requests/"+selectedRequest.id+"/allocate",{method:"POST",body:JSON.stringify({allocations})});
+      setNotice((result.orders?.length||0)+" supplier order(s) created. Track each delivery in My Orders.");
+      setSelectedRequest(null); setAllocationPlan({}); await refresh();
     } catch(e) { setError(e.message); }
     finally { setBusy(false); }
+  }
+
+  async function markNotificationRead(notification) {
+    try {
+      if(!notification.is_read) {
+        await api("/api/notifications/"+notification.id+"/read",{method:"PATCH"});
+        setNotifications((old)=>old.map((item)=>item.id===notification.id?{...item,is_read:true}:item));
+      }
+      if(notification.href?.includes("/requests")) { setTab("requests"); setSelectedRequest(null); }
+      else if(notification.href?.includes("/orders")) setTab("orders");
+    } catch(e) { setError(e.message); }
+  }
+
+  function reorderOrder(order) {
+    const next=buildReorderCart(order);
+    if(!next.length) return setError("This order has no medicine lines that can be reordered.");
+    setCart(next); setQuery(""); setTab("order");
+    setNotice("Previous order loaded. Review quantities before sending a new request.");
+  }
+
+  function exportInventoryCsv() {
+    const columns=["Medicine","Brand","Strength","Pack size","Batch number","Available quantity","Minimum order quantity","Unit price INR","Expiry date"];
+    const rows=inventory.map((item)=>[item.product_name,item.brand_name,item.strength,item.pack_size,item.batch_number,item.available_qty,item.min_order_qty,item.unit_price,item.expiry_date]);
+    const quote=(value)=>'"'+String(value??"").replaceAll('"','""')+'"';
+    const csv=[columns,...rows].map((row)=>row.map(quote).join(",")).join("\\r\\n");
+    const blob=new Blob([csv],{type:"text/csv;charset=utf-8;"});
+    const url=URL.createObjectURL(blob); const link=document.createElement("a");
+    link.href=url; link.download="pharma-connect-inventory.csv"; document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
   }
 
   async function updateOrderStatus(order,status) {
@@ -283,9 +331,9 @@ export default function App() {
   }
 
   const nav=useMemo(()=>{
-    if(user?.role==="retailer") return [["dashboard","home","dashboard"],["order","plus","orderMedicines"],["requests","list","myRequests"],["orders","box","myOrders"],["suppliers","store","suppliers"]];
-    if(user?.role==="supplier") return [["dashboard","home","dashboard"],["requests","list","newRequests"],["stock","box","stock"],["orders","truck","myOrders"]];
-    return [["dashboard","home","dashboard"],["verification","shield","verification"],["catalogue","plus","catalogue"],["orders","list","myOrders"]];
+    if(user?.role==="retailer") return [["dashboard","home","dashboard"],["order","plus","orderMedicines"],["requests","list","myRequests"],["orders","box","myOrders"],["suppliers","store","suppliers"],["notifications","bell","notifications"]];
+    if(user?.role==="supplier") return [["dashboard","home","dashboard"],["requests","list","newRequests"],["stock","box","stock"],["orders","truck","myOrders"],["notifications","bell","notifications"]];
+    return [["dashboard","home","dashboard"],["verification","shield","verification"],["catalogue","plus","catalogue"],["orders","list","myOrders"],["notifications","bell","notifications"]];
   },[user?.role]);
 
   if(loading) return <div className="loading-screen"><Brand/><span>{t("welcome")}</span></div>;
@@ -326,6 +374,11 @@ export default function App() {
 
   const pending=user.role!=="admin"&&user.status!=="active";
   const title=nav.find((item)=>item[0]===tab)?.[2]||"dashboard";
+  const unreadNotifications=notifications.filter((item)=>!item.is_read).length;
+  const inventorySummary=inventory.reduce((summary,item)=>{const flags=getInventoryFlags(item);if(flags.lowStock)summary.lowStock++;if(flags.expiring)summary.expiring++;if(flags.expired)summary.expired++;return summary;},{lowStock:0,expiring:0,expired:0});
+  const filteredInventory=inventory.filter((item)=>{const flags=getInventoryFlags(item);const match=stockFilter==="all"||(stockFilter==="low"&&flags.lowStock)||(stockFilter==="expiring"&&flags.expiring)||(stockFilter==="expired"&&flags.expired);const text=[item.product_name,item.brand_name,item.strength,item.batch_number].filter(Boolean).join(" ").toLowerCase();return match&&text.includes(stockSearch.toLowerCase());});
+  const selectedSupplierAllocations=buildSupplierAllocations(quotations,allocationPlan);
+  const selectedAllocationUnits=selectedSupplierAllocations.reduce((sum,allocation)=>sum+allocation.items.reduce((subtotal,item)=>subtotal+item.quantity,0),0);
 
   return <div className={"app-shell role-"+user.role}>
     <aside className="sidebar">
@@ -337,7 +390,7 @@ export default function App() {
     <main className="main-area">
       <header className="topbar">
         <div><span className="eyebrow">{user.business?.name||"PHARMA CONNECT"}</span><h1>{t(title)}</h1></div>
-        <div className="top-actions">{languagePicker}<button type="button" className="icon-btn" title={t("logout")} onClick={logout}><Icon name="logout"/></button></div>
+        <div className="top-actions"><button type="button" className="icon-btn notification-trigger" title={t("notifications")} aria-label={t("notifications")} onClick={()=>setTab("notifications")}><Icon name="bell"/>{unreadNotifications>0&&<span className="notification-count">{unreadNotifications>99?"99+":unreadNotifications}</span>}</button>{languagePicker}<button type="button" className="icon-btn" title={t("logout")} onClick={logout}><Icon name="logout"/></button></div>
       </header>
       {pending&&<div className="alert alert-pending"><Icon name="shield"/><span>{t("pendingNotice")}</span></div>}
       {notice&&<div className="alert alert-success"><Icon name="check"/><span>{notice}</span><button type="button" className="alert-close" onClick={()=>setNotice("")}><Icon name="close" size={15}/></button></div>}
@@ -446,8 +499,13 @@ export default function App() {
             {requestItems.map((item)=><div className="quote-row" key={item.request_item_id}><div><strong>{item.product_name}</strong><small>{item.strength} · {t("quantity")} {item.quantity}</small></div><Field label={t("available")}><input type="number" min="0" defaultValue={item.quantity} onChange={(e)=>setQuoteForm((old)=>({...old,[item.request_item_id]:{...old[item.request_item_id],qty:e.target.value}}))}/></Field><Field label={t("price")}><input type="number" min="0" step="0.01" required onChange={(e)=>setQuoteForm((old)=>({...old,[item.request_item_id]:{...old[item.request_item_id],price:e.target.value}}))}/></Field></div>)}
             <div className="form-grid"><Field label={t("deliveryCharge")}><input type="number" min="0" value={quoteForm.deliveryCharge||""} onChange={(e)=>setQuoteForm((old)=>({...old,deliveryCharge:e.target.value}))}/></Field><Field label={t("delivery")}><input value={quoteForm.etaText||""} placeholder="e.g. 3 hours" onChange={(e)=>setQuoteForm((old)=>({...old,etaText:e.target.value}))}/></Field></div>
             <button type="button" className="btn btn-primary" disabled={busy} onClick={sendQuote}>{t("sendQuote")}</button>
-          </div>:user.role==="retailer"?<div className="quote-list"><h3>{t("compare")}</h3>{quotations.length===0?<Empty text={t("noQuotes")}/>:quotations.map((quote)=><div className="quote-card" key={quote.id}><div className="quote-card-head"><div><strong>{quote.business_name}</strong><small>{quote.city} · {quote.eta_text||t("delivery")}</small></div><strong>{money(quote.landedTotal)}</strong></div><div className="quote-items">{quote.items.map((item,index)=><span key={index}>{item.quantityAvailable} {t("available")} · {money(item.unitPrice)}</span>)}</div><button type="button" className="btn btn-outline" disabled={busy} onClick={()=>allocateQuote(quote)}>{t("selectSupplier")}</button></div>)}</div>:null}
+          </div>:user.role==="retailer"?<div className="quote-list"><div className="quote-section-head"><div><h3>{t("compare")}</h3><p>Choose quantities from one or more suppliers. The app prevents over-ordering.</p></div><span className="quote-count">{quotations.length} quotes</span></div>{quotations.length===0?<Empty text={t("noQuotes")}/>:<>{quotations.map((quote)=><div className="quote-card split-quote-card" key={quote.id}><div className="quote-card-head"><div><strong>{quote.business_name}</strong><small>{quote.city} · {quote.eta_text||t("delivery")}</small></div><div className="quote-price-block"><strong>{money(quote.landedTotal)}</strong><small>Indicative total</small></div></div><div className="split-quote-lines">{quote.items.map((item,index)=>{const line=requestItems.find((entry)=>entry.request_item_id===item.requestItemId);const maxQty=Math.min(Number(item.quantityAvailable||0),allocationRemaining(item.requestItemId,quote.id));return <div className="split-quote-line" key={item.requestItemId||index}><div className="split-quote-medicine"><strong>{line?.product_name||"Requested medicine"}</strong><small>{line?[line.strength,line.pack_size].filter(Boolean).join(" · "):""} · {item.quantityAvailable} available · {money(item.unitPrice)} each</small></div><Field label={t("allocateQuantity")}><input aria-label={t("allocateQuantity")+" "+(line?.product_name||"medicine")} type="number" min="0" max={maxQty} step="1" value={allocationPlan[quote.id]?.[item.requestItemId]??0} onChange={(event)=>updateAllocationQuantity(quote,item,event.target.value)} disabled={maxQty===0}/></Field></div>})}</div><div className="split-quote-actions"><span>{quote.eta_text||t("delivery")} · {money(quote.delivery_charge)} delivery</span><button type="button" className="text-button" disabled={busy||!quote.items.some((item)=>allocationRemaining(item.requestItemId,quote.id)>0)} onClick={()=>fillQuoteRemaining(quote)}>{t("fillRemaining")}</button></div></div>)}<div className="allocation-submit"><div><strong>{selectedAllocationUnits} {t("selectedItems")}</strong><small>{selectedSupplierAllocations.length} supplier(s) selected. Quantities are checked again before order creation.</small></div><button type="button" className="btn btn-primary" disabled={busy||!selectedSupplierAllocations.length} onClick={submitAllocationPlan}>{t("placeSelectedOrders")} <Icon name="arrow" size={15}/></button></div></>}</div>:null}
         </div>:requests.length===0?<Empty text={t("noRequests")}/>:<div className="simple-list">{requests.map((request)=><button type="button" className="list-row list-button" key={request.id} onClick={()=>openRequest(request)}><span className="list-icon"><Icon name="list"/></span><span className="list-main"><strong>{request.request_number}</strong><small>{user.role==="supplier"?(request.retailer_business||request.retailer_name):new Date(request.created_at).toLocaleString()}</small></span><span className="quantity-pill">{request.item_count} items</span><Status value={request.status}/><Icon name="arrow" size={15}/></button>)}</div>}
+      </section>}
+
+      {tab==="notifications"&&<section className="page-content">
+        <div className="section-heading"><div><h2>{t("notifications")}</h2><p>Order, quotation and account updates in one place.</p></div><span className="quantity-pill">{unreadNotifications} unread</span></div>
+        {notifications.length===0?<Empty text={t("noNotifications")}/>:<div className="notification-list">{notifications.map((notification)=><article className={"notification-card "+(!notification.is_read?"is-unread":"")} key={notification.id}><span className="notification-symbol"><Icon name="bell" size={17}/></span><div className="notification-copy"><strong>{notification.title}</strong><p>{notification.message}</p><small>{new Date(notification.created_at).toLocaleString(language==="en"?"en-IN":language)}</small></div><div className="notification-actions">{!notification.is_read&&<button type="button" className="btn btn-outline btn-small" onClick={()=>markNotificationRead(notification)}>{t("markRead")}</button>}{notification.href&&<button type="button" className="text-button" onClick={()=>markNotificationRead(notification)}>Open <Icon name="arrow" size={13}/></button>}</div></article>)}</div>}
       </section>}
 
       {tab==="orders"&&<section className="page-content">
@@ -455,6 +513,7 @@ export default function App() {
         {orders.length===0?<Empty text={t("noOrders")}/>:<div className="orders-grid">{orders.map((order)=><div className="order-card" key={order.id}><div className="quote-card-head"><div><strong>{order.order_number}</strong><small>{user.role==="supplier"?order.retailer_business:order.supplier_business}</small></div><Status value={order.status}/></div><div className="order-total"><span>{t("total")}</span><strong>{money(order.total_amount)}</strong></div><div className="order-items">{(order.items||[]).map((item,index)=><small key={index}>{item.productName} · {item.quantity} × {money(item.unitPrice)}</small>)}</div>
           {user.role==="supplier"&&<div className="order-actions"><button type="button" className="btn btn-outline" disabled={busy||order.status==="preparing"} onClick={()=>updateOrderStatus(order,"preparing")}>{t("preparing")}</button><button type="button" className="btn btn-primary" disabled={busy||!["placed","preparing"].includes(order.status)} onClick={()=>updateOrderStatus(order,"dispatched")}>{t("dispatched")}</button><button type="button" className="btn btn-outline" disabled={busy||!["dispatched","out_for_delivery"].includes(order.status)} onClick={()=>updateOrderStatus(order,"delivered")}>{t("delivered")}</button></div>}
           {user.role==="retailer"&&["dispatched","out_for_delivery","delivered"].includes(order.status)&&<button type="button" className="btn btn-primary btn-full" disabled={busy||order.status==="delivered"} onClick={()=>confirmReceipt(order)}>{t("confirmReceived")}</button>}
+           {user.role==="retailer"&&(order.items||[]).length>0&&<button type="button" className="btn btn-outline btn-full reorder-button" disabled={busy} onClick={()=>reorderOrder(order)}><Icon name="order" size={15}/> {t("repeatOrder")}</button>}
         </div>)}</div>}
       </section>}
 
@@ -466,7 +525,12 @@ export default function App() {
           <div className="form-grid"><Field label={t("available")}><input type="number" min="0" value={stockForm.availableQty} onChange={(e)=>setStockForm({...stockForm,availableQty:e.target.value})}/></Field><Field label={t("price")}><input type="number" min="0" step="0.01" value={stockForm.unitPrice} onChange={(e)=>setStockForm({...stockForm,unitPrice:e.target.value})}/></Field></div>
           <div className="form-grid"><Field label="Batch number"><input value={stockForm.batchNumber} onChange={(e)=>setStockForm({...stockForm,batchNumber:e.target.value})}/></Field><Field label="Expiry date"><input type="date" value={stockForm.expiryDate} onChange={(e)=>setStockForm({...stockForm,expiryDate:e.target.value})}/></Field></div>
           <button type="button" className="btn btn-primary" disabled={busy||!stockForm.medicineId} onClick={addStock}>{t("save")}</button>
-        </div><div className="simple-list">{inventory.map((item)=><div className="list-row" key={item.id}><span className="list-icon"><Icon name="box"/></span><div className="list-main"><strong>{item.product_name}</strong><small>{item.available_qty} {t("available")} · {money(item.unit_price)}</small></div><small>{item.expiry_date||"Expiry not entered"}</small></div>)}</div></>:<Empty text={t("pendingNotice")}/>}
+        </div><div className="inventory-health">
+            <div className="inventory-health-heading"><div><span className="eyebrow">{t("inventoryHealth")}</span><strong>{inventory.length} stock lines</strong></div><button type="button" className="btn btn-outline btn-small" disabled={!inventory.length} onClick={exportInventoryCsv}><Icon name="box" size={14}/> {t("downloadCsv")}</button></div>
+            <div className="inventory-health-metrics"><button type="button" className={"inventory-health-metric "+(stockFilter==="low"?"active":"")} onClick={()=>setStockFilter(stockFilter==="low"?"all":"low")}><strong>{inventorySummary.lowStock}</strong><span>{t("lowStock")}</span></button><button type="button" className={"inventory-health-metric warning "+(stockFilter==="expiring"?"active":"")} onClick={()=>setStockFilter(stockFilter==="expiring"?"all":"expiring")}><strong>{inventorySummary.expiring}</strong><span>{t("expiringSoon")}</span></button><button type="button" className={"inventory-health-metric danger "+(stockFilter==="expired"?"active":"")} onClick={()=>setStockFilter(stockFilter==="expired"?"all":"expired")}><strong>{inventorySummary.expired}</strong><span>{t("expired")}</span></button></div>
+            <div className="inventory-toolbar"><input aria-label={t("search")} value={stockSearch} onChange={(event)=>setStockSearch(event.target.value)} placeholder={t("search")+" medicine, batch…"}/><div className="inventory-filters"><button type="button" className={stockFilter==="all"?"active":""} onClick={()=>setStockFilter("all")}>{t("allStock")}</button><button type="button" className={stockFilter==="low"?"active":""} onClick={()=>setStockFilter("low")}>{t("lowStock")}</button><button type="button" className={stockFilter==="expiring"?"active":""} onClick={()=>setStockFilter("expiring")}>{t("expiringSoon")}</button><button type="button" className={stockFilter==="expired"?"active":""} onClick={()=>setStockFilter("expired")}>{t("expired")}</button></div></div>
+            {filteredInventory.length===0?<Empty text="No stock lines match this filter."/>:<div className="inventory-stock-list">{filteredInventory.map((item)=>{const flags=getInventoryFlags(item);return <article className="inventory-stock-row" key={item.id}><span className="list-icon"><Icon name="box"/></span><div className="inventory-stock-main"><strong>{item.product_name}</strong><small>{[item.brand_name,item.strength,item.pack_size].filter(Boolean).join(" · ")} · Batch {item.batch_number||"—"}</small><span>{item.available_qty} {t("available")} · Min. order {item.min_order_qty||1} · {money(item.unit_price)}</span></div><div className="inventory-stock-expiry"><Status value={flags.status}/><small>{item.expiry_date||"Expiry not entered"}{flags.daysToExpiry!==null&&flags.daysToExpiry>=0?" · "+flags.daysToExpiry+" "+t("daysLeft"):""}</small></div></article>})}</div>}
+          </div></>:<Empty text={t("pendingNotice")}/>}
       </section>}
 
       {tab==="verification"&&user.role==="admin"&&<section className="page-content"><div className="section-heading"><div><h2>{t("verification")}</h2><p>Review business accounts before enabling orders.</p></div></div>{users.length===0?<Empty text="No business accounts yet."/>:<div className="simple-list">{users.map((target)=><div className="list-row admin-row" key={target.id}><span className="list-icon"><Icon name={target.role==="supplier"?"store":"users"}/></span><div className="list-main"><strong>{target.business_name||target.full_name}</strong><small>{target.role} · {target.city} · {target.email} · licence: {target.drug_license_number||"not provided"}</small></div><Status value={target.status}/><button type="button" className="btn btn-primary btn-small" disabled={busy||target.status==="active"||!target.drug_license_number} onClick={()=>verifyUser(target,"active")}>{t("approve")}</button><button type="button" className="btn btn-outline btn-small" disabled={busy||target.status==="pending_verification"} onClick={()=>verifyUser(target,"pending_verification")}>{t("cancel")}</button></div>)}</div>}</section>}
