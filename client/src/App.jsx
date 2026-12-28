@@ -340,6 +340,7 @@ export default function App() {
         ...licenceFormData,licenceState:"Uttar Pradesh",documentName:licenceFile.name,
         documentMimeType:licenceFile.type,documentBase64
       })});
+      setUser(old=>old?({...old,status:"pending_verification"}):old);
       setLicenceFile(null);
       const fileInput=document.getElementById("licence-document-input");
       if(fileInput) fileInput.value="";
