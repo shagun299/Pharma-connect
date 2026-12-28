@@ -1,7 +1,6 @@
 import React,{useEffect,useMemo,useState} from "react";
 import {languages,translate} from "./i18n.js";
 import {buildInventoryCsv,buildReorderCart,buildSupplierAllocations,getInventoryFlags,getRemainingRequestedQuantity} from "./workspace.js";
-import {scanLicenceDocument} from "./licence-ocr.js";
 
 async function api(url,options={}) {
   const response=await fetch(url,{
@@ -356,6 +355,7 @@ export default function App() {
     }
     setOcrState({status:"scanning",progress:1,text:"",confidence:null});
     try {
+      const {scanLicenceDocument}=await import("./licence-ocr.js");
       const result=await scanLicenceDocument(file,progress=>setOcrState(old=>({...old,status:"scanning",progress:progress.progress||old.progress})));
       const allowedForms=user?.role==="supplier"?["20B","21B"]:["20","21"];
       setLicenceFormData(old=>({

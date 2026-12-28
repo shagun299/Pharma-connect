@@ -18,7 +18,15 @@ const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET || JWT_SECRET.length < 32) throw new Error("JWT_SECRET must contain at least 32 characters.");
 
 app.set("trust proxy", 1);
-app.use(helmet());
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      workerSrc: ["'self'", "blob:"],
+      scriptSrc: ["'self'", "https://cdn.jsdelivr.net", "'wasm-unsafe-eval'"],
+      connectSrc: ["'self'", "https://cdn.jsdelivr.net", "https://tessdata.projectnaptha.com"]
+    }
+  }
+}));
 app.use(express.json({ limit: "7mb" }));
 app.use(cookieParser());
 

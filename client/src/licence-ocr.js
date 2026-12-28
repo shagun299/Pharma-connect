@@ -1,4 +1,6 @@
 import { createWorker } from "tesseract.js";
+import { parseLicenceFields } from "./licence-parser.js";
+export { parseLicenceFields };
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
