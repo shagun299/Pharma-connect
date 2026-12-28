@@ -45,3 +45,28 @@ export function validateLicenceReview({ status, source, reference, notes, source
   if (String(notes || "").trim().length < 10) return "Add a short verification note describing the details you matched.";
   return null;
 }
+
+
+export function normalizeLicenceIdentity(value) {
+  return String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+export function isValidIsoDate(value) {
+  if (!value) return true;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value))) return false;
+  const date = new Date(String(value) + "T00:00:00.000Z");
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+export function validateOfficialLicenceMatch(submission, official) {
+  const officialNumber = normalizeLicenceIdentity(official?.licenceNumber);
+  const submittedNumber = normalizeLicenceIdentity(submission?.licence_number);
+  if (!officialNumber) return "Enter the licence number shown in the official portal.";
+  if (officialNumber !== submittedNumber) return "Official licence number does not match the submitted licence. Recheck the number before approval.";
+  const officialForm = normalizeLicenceIdentity(official?.licenceForm);
+  const submittedForm = normalizeLicenceIdentity(submission?.licence_form);
+  if (!officialForm || officialForm !== submittedForm) return "Official licence form does not match the submitted form. Do not activate this account until it is resolved.";
+  if (String(official?.holderName || "").trim().length < 2) return "Enter the licence holder or firm name from the official record.";
+  if (String(official?.premisesAddress || "").trim().length < 8) return "Enter the licensed premises address from the official record.";
+  return null;
+}

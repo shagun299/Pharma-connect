@@ -1,6 +1,7 @@
 import React,{useEffect,useMemo,useState} from "react";
 import {languages,translate} from "./i18n.js";
 import {buildInventoryCsv,buildReorderCart,buildSupplierAllocations,getInventoryFlags,getRemainingRequestedQuantity} from "./workspace.js";
+import {scanLicenceDocument} from "./licence-ocr.js";
 
 async function api(url,options={}) {
   const response=await fetch(url,{
@@ -44,6 +45,20 @@ function Field({label,children}) { return <label className="field"><span>{label}
 function Empty({text}) { return <div className="empty-state"><span className="empty-icon"><Icon name="box" size={22}/></span><p>{text}</p></div>; }
 function Status({value}) { return <span className={"status status-"+String(value||"").replaceAll("_","-")}>{String(value||"").replaceAll("_"," ")}</span>; }
 function money(value) { return new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:2}).format(Number(value||0)); }
+function compareIdentity(value) { return String(value||"").toLowerCase().replace(/[^a-z0-9]/g,""); }
+function getLicenceComparisons(submission,draft) {
+  const rows=[
+    ["Licence number",submission.licence_number,draft.officialLicenceNumber??submission.official_licence_number??"",true],
+    ["Licence form","Form "+submission.licence_form,"Form "+(draft.officialLicenceForm??submission.official_licence_form??""),true],
+    ["Licence holder",submission.licence_holder_name,draft.officialHolderName??submission.official_holder_name??"",false],
+    ["Premises address",submission.premises_address,draft.officialPremisesAddress??submission.official_premises_address??"",false]
+  ];
+  return rows.map(([label,submitted,official,strict])=>{
+    const left=compareIdentity(submitted),right=compareIdentity(official);
+    const matched=!!left&&!!right&&(strict?left===right:left===right||left.includes(right)||right.includes(left));
+    return {label,submitted,official,strict,matched,entered:!!right};
+  });
+}
 function fileAsBase64(file) {
   return new Promise((resolve,reject)=>{
     const reader=new FileReader();
@@ -121,7 +136,9 @@ export default function App() {
   const [users,setUsers]=useState([]);
   const [licenceHistory,setLicenceHistory]=useState([]);
   const [licenceFile,setLicenceFile]=useState(null);
+  const [ocrState,setOcrState]=useState({status:"idle",progress:0,text:"",confidence:null});
   const [licenceFormData,setLicenceFormData]=useState({licenceNumber:"",licenceForm:"20",licenceState:"Uttar Pradesh",premisesAddress:"",licenceHolderName:"",competentPersonName:""});
+  const [evidenceFiles,setEvidenceFiles]=useState({});
   const [adminLicenceSubmissions,setAdminLicenceSubmissions]=useState([]);
   const [businessesNeedingSubmission,setBusinessesNeedingSubmission]=useState([]);
   const [reviewDrafts,setReviewDrafts]=useState({});
@@ -329,6 +346,41 @@ export default function App() {
     finally { setBusy(false); }
   }
 
+  async function handleLicenceFileChange(file) {
+    setLicenceFile(file||null);
+    setOcrState({status:"idle",progress:0,text:"",confidence:null});
+    if(!file) return;
+    if(file.size>5*1024*1024) {
+      setOcrState({status:"error",progress:0,text:"",confidence:null,message:"The licence document must be 5 MB or smaller."});
+      return;
+    }
+    setOcrState({status:"scanning",progress:1,text:"",confidence:null});
+    try {
+      const result=await scanLicenceDocument(file,progress=>setOcrState(old=>({...old,status:"scanning",progress:progress.progress||old.progress})));
+      const allowedForms=user?.role==="supplier"?["20B","21B"]:["20","21"];
+      setLicenceFormData(old=>({
+        ...old,
+        licenceNumber:result.fields.licenceNumber||old.licenceNumber,
+        licenceForm:allowedForms.includes(result.fields.licenceForm)?result.fields.licenceForm:old.licenceForm,
+        licenceHolderName:result.fields.licenceHolderName||old.licenceHolderName,
+        premisesAddress:result.fields.premisesAddress||old.premisesAddress
+      }));
+      setOcrState({status:"done",progress:100,text:result.text,confidence:result.confidence});
+    } catch(e) {
+      setOcrState({status:"error",progress:0,text:"",confidence:null,message:e.message||"The document could not be scanned. You can still enter the details manually."});
+    }
+  }
+
+  async function copyText(value) {
+    try {
+      await navigator.clipboard.writeText(String(value||""));
+      setNotice("Verification details copied.");
+      setError("");
+    } catch {
+      setError("Clipboard access was blocked. Select and copy the licence details manually.");
+    }
+  }
+
   async function submitLicence(event) {
     event.preventDefault();
     if(!licenceFile) return setError("Choose the drug licence document first.");
@@ -342,6 +394,7 @@ export default function App() {
       })});
       setUser(old=>old?({...old,status:"pending_verification"}):old);
       setLicenceFile(null);
+      setOcrState({status:"idle",progress:0,text:"",confidence:null});
       const fileInput=document.getElementById("licence-document-input");
       if(fileInput) fileInput.value="";
       setNotice("Drug licence submitted. Your account will stay pending until an administrator checks the official record.");
@@ -355,16 +408,32 @@ export default function App() {
   }
   async function reviewLicence(submission,status) {
     const draft=reviewDrafts[submission.id]||{};
+    const evidenceFile=evidenceFiles[submission.id];
     setBusy(true); setError(""); setNotice("");
     try {
+      if(evidenceFile) {
+        if(evidenceFile.size>5*1024*1024) throw new Error("Verification evidence must be 5 MB or smaller.");
+        const documentBase64=await fileAsBase64(evidenceFile);
+        await api("/api/admin/licence-submissions/"+submission.id+"/evidence",{
+          method:"POST",
+          body:JSON.stringify({documentName:evidenceFile.name,documentMimeType:evidenceFile.type,documentBase64})
+        });
+      }
       await api("/api/admin/licence-submissions/"+submission.id+"/review",{
         method:"PATCH",
         body:JSON.stringify({
           status,source:draft.source||"up_fsda_directory",reference:draft.reference||"",
-          notes:draft.notes||"",sourceChecked:!!draft.sourceChecked
+          notes:draft.notes||"",sourceChecked:!!draft.sourceChecked,
+          officialLicenceNumber:draft.officialLicenceNumber??submission.official_licence_number??"",
+          officialLicenceForm:draft.officialLicenceForm??submission.official_licence_form??"",
+          officialHolderName:draft.officialHolderName??submission.official_holder_name??"",
+          officialPremisesAddress:draft.officialPremisesAddress??submission.official_premises_address??"",
+          licenceValidUntil:draft.licenceValidUntil??(submission.licence_valid_until?String(submission.licence_valid_until).slice(0,10):""),
+          verificationRecheckOn:draft.verificationRecheckOn??(submission.verification_recheck_on?String(submission.verification_recheck_on).slice(0,10):"")
         })
       });
-      setNotice("Licence review decision saved.");
+      setEvidenceFiles(old=>{const copy={...old};delete copy[submission.id];return copy;});
+      setNotice("Licence review decision and evidence saved.");
       await refresh();
     } catch(e) { setError(e.message); }
     finally { setBusy(false); }
@@ -592,8 +661,13 @@ export default function App() {
           <Field label="Licensed premises address"><textarea required minLength="8" maxLength="500" rows="3" value={licenceFormData.premisesAddress} onChange={e=>setLicenceFormData({...licenceFormData,premisesAddress:e.target.value})} placeholder="Full address exactly matching the licensed premises"/></Field>
           <div className="licence-upload-box">
             <div><strong>Licence document</strong><small>PDF, JPG, PNG or WebP · Maximum 5 MB</small></div>
-            <input id="licence-document-input" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" required onChange={e=>setLicenceFile(e.target.files?.[0]||null)}/>
+            <input id="licence-document-input" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" required onChange={e=>handleLicenceFileChange(e.target.files?.[0]||null)}/>
             {licenceFile&&<span className="licence-file-name"><Icon name="clipboard" size={14}/>{licenceFile.name} · {(licenceFile.size/1024/1024).toFixed(2)} MB</span>}
+            {ocrState.status!=="idle"&&<div className={"licence-scan-status "+(ocrState.status==="error"?"scan-error":ocrState.status==="done"?"scan-done":"")}>
+              <div><strong>{ocrState.status==="scanning"?"Reading licence document…":ocrState.status==="done"?"Scan complete":"Scanner needs attention"}</strong><span>{ocrState.status==="scanning"?ocrState.progress+"%":ocrState.status==="done"?(ocrState.confidence===null?"Text extracted. Check every field manually.":"OCR confidence indicator: "+ocrState.confidence+"%. Check every field manually."):(ocrState.message||"You can still enter the details manually.")}</span></div>
+              {ocrState.status==="scanning"&&<div className="licence-scan-track"><span style={{width:ocrState.progress+"%"}}/></div>}
+              {ocrState.status==="done"&&<details><summary>View scanned text</summary><pre>{ocrState.text||"No text was detected."}</pre></details>}
+            </div>}
           </div>
           <div className="licence-privacy-note"><Icon name="shield" size={17}/><span>Your document is stored privately and visible only to your business account and authorised Pharma Connect administrators.</span></div>
           <button type="submit" className="btn btn-primary" disabled={busy||!licenceFile}>{busy?"Submitting…":"Submit licence for verification"} <Icon name="arrow" size={15}/></button>
@@ -630,12 +704,16 @@ export default function App() {
       {tab==="verification"&&user.role==="admin"&&<section className="page-content licence-admin-page">
         <div className="section-heading"><div><h2>Drug licence verification centre</h2><p>Check the licensing authority's record before approving a business. No live government API is connected in this release.</p></div><span className="quantity-pill">{adminLicenceSubmissions.filter(item=>["submitted","under_review","needs_correction"].includes(item.status)).length} to review</span></div>
         <div className="licence-authority-links">
-          <a href="https://fsdaup.gov.in/OnlineLicensing/FrmThirdPartyVarification.aspx" target="_blank" rel="noreferrer">Open UP FSDA third-party verification <Icon name="arrow" size={13}/></a>
-          <a href="https://statedrugs.gov.in/SFDA/available-live-service?tab=cos" target="_blank" rel="noreferrer">Open ONDLS services <Icon name="arrow" size={13}/></a>
+          <a href="https://upfsda.org/" target="_blank" rel="noreferrer">Open UP FSDA portal <Icon name="arrow" size={13}/></a>
+          <a href="https://fsdaup.gov.in/OnlineLicensing/FrmThirdPartyVarification.aspx" target="_blank" rel="noreferrer">Open UP FSDA third-party lookup <Icon name="arrow" size={13}/></a>
+          <a href="https://statedrugs.gov.in/SFDA/Homepage" target="_blank" rel="noreferrer">Open ONDLS licence search <Icon name="arrow" size={13}/></a>
         </div>
         {businessesNeedingSubmission.length>0&&<section className="panel"><div className="panel-title"><div><h3>Waiting for document upload</h3><p>These businesses have not submitted a licence document yet.</p></div><Status value="pending"/></div><div className="simple-list">{businessesNeedingSubmission.map(target=><div className="list-row" key={target.id}><div className="list-main"><strong>{target.business_name||target.full_name}</strong><small>{target.role} · {target.city} · {target.email} · licence number: {target.drug_license_number||"not provided"}</small></div><Status value={target.status}/></div>)}</div></section>}
         {adminLicenceSubmissions.length===0?<Empty text="No drug licence documents have been submitted yet."/>:<div className="licence-review-list">{adminLicenceSubmissions.map(submission=>{
           const draft=reviewDrafts[submission.id]||{};
+          const matches=getLicenceComparisons(submission,draft);
+          const coreMatches=matches[0].matched&&matches[1].matched;
+          const hasEvidence=!!evidenceFiles[submission.id]||!!submission.verification_evidence_name;
           return <article className="panel licence-review-card" key={submission.id}>
             <div className="licence-review-head"><div><span className="eyebrow">{submission.role==="supplier"?"WHOLESALER":"MEDICAL STORE"} · {submission.city||"Uttar Pradesh"}</span><h3>{submission.business_name||submission.full_name}</h3><small>{submission.full_name} · {submission.email}</small></div><Status value={submission.status}/></div>
             <div className="licence-summary-grid">
@@ -645,17 +723,38 @@ export default function App() {
             </div>
             <div className="licence-address"><strong>Licensed premises</strong><span>{submission.premises_address}</span>{submission.competent_person_name&&<small>Competent person / pharmacist: {submission.competent_person_name}</small>}</div>
             <div className="licence-document-row"><span><Icon name="clipboard" size={16}/><span><strong>{submission.document_name}</strong><small>Uploaded {new Date(submission.submitted_at).toLocaleString("en-IN")} · SHA-256 {submission.document_sha256}</small></span></span><a className="btn btn-outline btn-small" href={"/api/licence/submissions/"+submission.id+"/document"} target="_blank" rel="noreferrer">Open document <Icon name="arrow" size={13}/></a></div>
+            <div className="licence-verification-tools">
+              <button type="button" className="btn btn-outline btn-small" onClick={()=>copyText(submission.licence_number+"\nForm "+submission.licence_form+"\n"+(submission.business_name||submission.full_name)+"\n"+submission.premises_address)}>Copy search details</button>
+              <span>Use these details in the official portal. Portal results are not fetched automatically.</span>
+            </div>
             <div className="licence-review-fields">
               <Field label="Official verification source"><select value={draft.source||"up_fsda_directory"} onChange={e=>updateReviewDraft(submission.id,"source",e.target.value)}><option value="up_fsda_directory">UP FSDA directory</option><option value="ondls">ONDLS</option><option value="authority_confirmation">Licensing authority confirmation</option></select></Field>
               <Field label="Official record reference / URL"><input value={draft.reference||submission.verification_reference||""} onChange={e=>updateReviewDraft(submission.id,"reference",e.target.value)} placeholder="Paste official record URL or reference number"/></Field>
-              <Field label="Review notes"><textarea rows="2" value={draft.notes||""} onChange={e=>updateReviewDraft(submission.id,"notes",e.target.value)} placeholder="Record which licence number, firm name and premises details matched"/></Field>
+              <Field label="Official licence number"><input value={draft.officialLicenceNumber??submission.official_licence_number??""} onChange={e=>updateReviewDraft(submission.id,"officialLicenceNumber",e.target.value)} placeholder="Copy the number shown on official portal"/></Field>
+              <Field label="Official licence form"><select value={draft.officialLicenceForm??submission.official_licence_form??""} onChange={e=>updateReviewDraft(submission.id,"officialLicenceForm",e.target.value)}><option value="">Select official form</option><option value="20">Form 20</option><option value="21">Form 21</option><option value="20B">Form 20B</option><option value="21B">Form 21B</option></select></Field>
+              <Field label="Official licence holder / firm"><input value={draft.officialHolderName??submission.official_holder_name??""} onChange={e=>updateReviewDraft(submission.id,"officialHolderName",e.target.value)} placeholder="Name displayed by the authority"/></Field>
+              <Field label="Official licensed premises address"><input value={draft.officialPremisesAddress??submission.official_premises_address??""} onChange={e=>updateReviewDraft(submission.id,"officialPremisesAddress",e.target.value)} placeholder="Address displayed by the authority"/></Field>
+              <Field label="Official licence validity date (optional)"><input type="date" value={draft.licenceValidUntil??(submission.licence_valid_until?String(submission.licence_valid_until).slice(0,10):"")} onChange={e=>updateReviewDraft(submission.id,"licenceValidUntil",e.target.value)}/></Field>
+              <Field label="Next re-check reminder date (optional)"><input type="date" value={draft.verificationRecheckOn??(submission.verification_recheck_on?String(submission.verification_recheck_on).slice(0,10):"")} onChange={e=>updateReviewDraft(submission.id,"verificationRecheckOn",e.target.value)}/></Field>
+              <Field label="Review notes"><textarea rows="2" value={draft.notes||submission.verification_notes||""} onChange={e=>updateReviewDraft(submission.id,"notes",e.target.value)} placeholder="Record details checked, and explain any spelling or address variation"/></Field>
             </div>
-            <label className="licence-attestation"><input type="checkbox" checked={!!draft.sourceChecked} onChange={e=>updateReviewDraft(submission.id,"sourceChecked",e.target.checked)}/><span>I checked the selected official source and matched the licence number, business name and licensed premises.</span></label>
+            <div className="licence-match-panel">
+              <div><strong>Automatic field comparison</strong><small>Licence number and form must match exactly. Name/address hints help spot differences, but do not decide authenticity.</small></div>
+              <div className="licence-match-grid">{matches.map(match=><div className={"licence-match-item "+(match.matched?"match-ok":match.entered?"match-alert":"match-empty")} key={match.label}><span>{match.label}</span><strong>{match.matched?"Match":match.entered?"Check difference":"Awaiting official value"}</strong></div>)}</div>
+            </div>
+            <div className="licence-evidence-box">
+              <div><strong>Official verification evidence</strong><small>Attach a portal screenshot or downloaded PDF. Private to administrators.</small></div>
+              <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" onChange={e=>setEvidenceFiles(old=>({...old,[submission.id]:e.target.files?.[0]||null}))}/>
+              {evidenceFiles[submission.id]&&<span>{evidenceFiles[submission.id].name} · {(evidenceFiles[submission.id].size/1024/1024).toFixed(2)} MB (not saved yet)</span>}
+              {!evidenceFiles[submission.id]&&submission.verification_evidence_name&&<a href={"/api/admin/licence-submissions/"+submission.id+"/evidence"} target="_blank" rel="noreferrer">Open saved evidence: {submission.verification_evidence_name}</a>}
+              {!hasEvidence&&<small className="licence-evidence-warning">Required before verification and account activation.</small>}
+            </div>
+            <label className="licence-attestation"><input type="checkbox" checked={!!draft.sourceChecked} onChange={e=>updateReviewDraft(submission.id,"sourceChecked",e.target.checked)}/><span>I personally checked the selected official source. I confirm the official record details and submitted licence belong to this business.</span></label>
             <div className="licence-review-actions">
               <button type="button" className="btn btn-outline btn-small" disabled={busy} onClick={()=>reviewLicence(submission,"under_review")}>Mark under review</button>
               <button type="button" className="btn btn-outline btn-small" disabled={busy} onClick={()=>reviewLicence(submission,"needs_correction")}>Needs correction</button>
               <button type="button" className="btn btn-outline btn-small licence-reject" disabled={busy} onClick={()=>reviewLicence(submission,"rejected")}>Reject</button>
-              <button type="button" className="btn btn-primary btn-small" disabled={busy||!draft.sourceChecked||!(draft.reference||"").trim()||!(draft.notes||"").trim()} onClick={()=>reviewLicence(submission,"verified")}><Icon name="shield" size={14}/> Verify and activate</button>
+              <button type="button" className="btn btn-primary btn-small" disabled={busy||!draft.sourceChecked||!(draft.reference||submission.verification_reference||"").trim()||!(draft.notes||submission.verification_notes||"").trim()||!coreMatches||!hasEvidence||!(draft.officialHolderName||submission.official_holder_name||"").trim()||!(draft.officialPremisesAddress||submission.official_premises_address||"").trim()} onClick={()=>reviewLicence(submission,"verified")}><Icon name="shield" size={14}/> Verify and activate</button>
             </div>
             {(submission.events||[]).length>0&&<details className="licence-audit"><summary>View audit history ({submission.events.length})</summary><div>{submission.events.map(event=><p key={event.id}><strong>{String(event.event_type).replaceAll("_"," ")}</strong> · {new Date(event.created_at).toLocaleString("en-IN")}<br/><small>{event.notes||event.reference||"No additional note"}</small></p>)}</div></details>}
           </article>;

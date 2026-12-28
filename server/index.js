@@ -10,7 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureSchema, pool } from "./db.js";
 import { rankSupplierQuotes } from "./recommendations.js";
-import { createLicenceRouter } from "./licence-routes.js";
+import { createLicenceRouter, sendLicenceReminders } from "./licence-routes.js";
 
 const app = express();
 const PORT = Number(process.env.PORT || 10000);
@@ -632,4 +632,15 @@ app.use((error,_req,res,_next)=>{
 });
 
 await ensureSchema();
+const runLicenceReminders = async () => {
+  try {
+    const sent = await sendLicenceReminders(pool);
+    if (sent) console.log("Sent " + sent + " drug licence re-check reminders.");
+  } catch (error) {
+    console.error("Licence reminder run failed:", error.message);
+  }
+};
+await runLicenceReminders();
+const licenceReminderInterval = setInterval(runLicenceReminders, 24 * 60 * 60 * 1000);
+licenceReminderInterval.unref?.();
 app.listen(PORT,()=>console.log("Pharma Connect is running on port " + PORT));

@@ -207,3 +207,18 @@ CREATE TABLE IF NOT EXISTS licence_verification_events (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS licence_events_submission_idx ON licence_verification_events(submission_id, created_at ASC);
+
+
+-- Assisted verification: official record comparison, private evidence and re-check reminders.
+ALTER TABLE licence_submissions ADD COLUMN IF NOT EXISTS official_licence_number TEXT;
+ALTER TABLE licence_submissions ADD COLUMN IF NOT EXISTS official_licence_form TEXT;
+ALTER TABLE licence_submissions ADD COLUMN IF NOT EXISTS official_holder_name TEXT;
+ALTER TABLE licence_submissions ADD COLUMN IF NOT EXISTS official_premises_address TEXT;
+ALTER TABLE licence_submissions ADD COLUMN IF NOT EXISTS licence_valid_until DATE;
+ALTER TABLE licence_submissions ADD COLUMN IF NOT EXISTS verification_recheck_on DATE;
+ALTER TABLE licence_submissions ADD COLUMN IF NOT EXISTS verification_evidence_name TEXT;
+ALTER TABLE licence_submissions ADD COLUMN IF NOT EXISTS verification_evidence_mime_type TEXT;
+ALTER TABLE licence_submissions ADD COLUMN IF NOT EXISTS verification_evidence_data BYTEA;
+ALTER TABLE licence_submissions ADD COLUMN IF NOT EXISTS reminder_sent_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS licence_recheck_due_idx ON licence_submissions(verification_recheck_on)
+  WHERE status='verified' AND reminder_sent_at IS NULL;
