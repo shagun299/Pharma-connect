@@ -49,7 +49,7 @@ function compareIdentity(value) { return String(value||"").toLowerCase().replace
 function getLicenceComparisons(submission,draft) {
   const rows=[
     ["Licence number",submission.licence_number,draft.officialLicenceNumber??submission.official_licence_number??"",true],
-    ["Licence form","Form "+submission.licence_form,"Form "+(draft.officialLicenceForm??submission.official_licence_form??""),true],
+    ["Licence form","Form "+submission.licence_form,((draft.officialLicenceForm??submission.official_licence_form)?"Form "+(draft.officialLicenceForm??submission.official_licence_form):""),true],
     ["Licence holder",submission.licence_holder_name,draft.officialHolderName??submission.official_holder_name??"",false],
     ["Premises address",submission.premises_address,draft.officialPremisesAddress??submission.official_premises_address??"",false]
   ];
@@ -433,7 +433,7 @@ export default function App() {
         })
       });
       setEvidenceFiles(old=>{const copy={...old};delete copy[submission.id];return copy;});
-      setNotice("Licence review decision and evidence saved.");
+      setNotice(evidenceFile||submission.verification_evidence_name?"Licence review decision and evidence saved.":"Licence review decision saved.");
       await refresh();
     } catch(e) { setError(e.message); }
     finally { setBusy(false); }
