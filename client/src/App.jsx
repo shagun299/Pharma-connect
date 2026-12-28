@@ -44,6 +44,14 @@ function Field({label,children}) { return <label className="field"><span>{label}
 function Empty({text}) { return <div className="empty-state"><span className="empty-icon"><Icon name="box" size={22}/></span><p>{text}</p></div>; }
 function Status({value}) { return <span className={"status status-"+String(value||"").replaceAll("_","-")}>{String(value||"").replaceAll("_"," ")}</span>; }
 function money(value) { return new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:2}).format(Number(value||0)); }
+function fileAsBase64(file) {
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(String(reader.result||"").split(",")[1]||"");
+    reader.onerror=()=>reject(new Error("The selected document could not be read."));
+    reader.readAsDataURL(file);
+  });
+}
 
 function DashboardArt({role}) {
   if(role==="retailer") return <svg className="identity-svg" viewBox="0 0 260 190" fill="none" aria-hidden="true">
@@ -111,6 +119,12 @@ export default function App() {
   const [suppliers,setSuppliers]=useState([]);
   const [medicines,setMedicines]=useState([]);
   const [users,setUsers]=useState([]);
+  const [licenceHistory,setLicenceHistory]=useState([]);
+  const [licenceFile,setLicenceFile]=useState(null);
+  const [licenceFormData,setLicenceFormData]=useState({licenceNumber:"",licenceForm:"20",licenceState:"Uttar Pradesh",premisesAddress:"",licenceHolderName:"",competentPersonName:""});
+  const [adminLicenceSubmissions,setAdminLicenceSubmissions]=useState([]);
+  const [businessesNeedingSubmission,setBusinessesNeedingSubmission]=useState([]);
+  const [reviewDrafts,setReviewDrafts]=useState({});
   const [inventory,setInventory]=useState([]);
   const [selectedRequest,setSelectedRequest]=useState(null);
   const [requestItems,setRequestItems]=useState([]);
@@ -153,7 +167,13 @@ export default function App() {
         setInventory(i.inventory||[]); setMedicines(m.medicines||[]);
       }
       if(user.role==="admin") {
-        const u=await api("/api/admin/users"); setUsers(u.users||[]);
+        const [u,queue]=await Promise.all([api("/api/admin/users"),api("/api/admin/licence-submissions")]);
+        setUsers(u.users||[]);
+        setAdminLicenceSubmissions(queue.submissions||[]);
+        setBusinessesNeedingSubmission(queue.needsSubmission||[]);
+      } else {
+        const licenceData=await api("/api/licence/me");
+        setLicenceHistory(licenceData.submissions||[]);
       }
     } catch(e) { setError(e.message); }
   }
@@ -308,6 +328,46 @@ export default function App() {
     catch(e) { setError(e.message); }
     finally { setBusy(false); }
   }
+
+  async function submitLicence(event) {
+    event.preventDefault();
+    if(!licenceFile) return setError("Choose the drug licence document first.");
+    if(licenceFile.size>5*1024*1024) return setError("The licence document must be 5 MB or smaller.");
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const documentBase64=await fileAsBase64(licenceFile);
+      await api("/api/licence/submissions",{method:"POST",body:JSON.stringify({
+        ...licenceFormData,licenceState:"Uttar Pradesh",documentName:licenceFile.name,
+        documentMimeType:licenceFile.type,documentBase64
+      })});
+      setLicenceFile(null);
+      const fileInput=document.getElementById("licence-document-input");
+      if(fileInput) fileInput.value="";
+      setNotice("Drug licence submitted. Your account will stay pending until an administrator checks the official record.");
+      await refresh();
+    } catch(e) { setError(e.message); }
+    finally { setBusy(false); }
+  }
+
+  function updateReviewDraft(id,key,value) {
+    setReviewDrafts(old=>({...old,[id]:{...(old[id]||{}),[key]:value}}));
+  }
+  async function reviewLicence(submission,status) {
+    const draft=reviewDrafts[submission.id]||{};
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await api("/api/admin/licence-submissions/"+submission.id+"/review",{
+        method:"PATCH",
+        body:JSON.stringify({
+          status,source:draft.source||"up_fsda_directory",reference:draft.reference||"",
+          notes:draft.notes||"",sourceChecked:!!draft.sourceChecked
+        })
+      });
+      setNotice("Licence review decision saved.");
+      await refresh();
+    } catch(e) { setError(e.message); }
+    finally { setBusy(false); }
+  }
   async function addMedicine() {
     setBusy(true); setError("");
     try {
@@ -328,8 +388,8 @@ export default function App() {
   }
 
   const nav=useMemo(()=>{
-    if(user?.role==="retailer") return [["dashboard","home","dashboard"],["order","plus","orderMedicines"],["requests","list","myRequests"],["orders","box","myOrders"],["suppliers","store","suppliers"],["notifications","bell","notifications"]];
-    if(user?.role==="supplier") return [["dashboard","home","dashboard"],["requests","list","newRequests"],["stock","box","stock"],["orders","truck","myOrders"],["notifications","bell","notifications"]];
+    if(user?.role==="retailer") return [["dashboard","home","dashboard"],["order","plus","orderMedicines"],["requests","list","myRequests"],["orders","box","myOrders"],["suppliers","store","suppliers"],["licence","shield","licence"],["notifications","bell","notifications"]];
+    if(user?.role==="supplier") return [["dashboard","home","dashboard"],["requests","list","newRequests"],["stock","box","stock"],["orders","truck","myOrders"],["licence","shield","licence"],["notifications","bell","notifications"]];
     return [["dashboard","home","dashboard"],["verification","shield","verification"],["catalogue","plus","catalogue"],["orders","list","myOrders"],["notifications","bell","notifications"]];
   },[user?.role]);
 
@@ -505,6 +565,41 @@ export default function App() {
         {notifications.length===0?<Empty text={t("noNotifications")}/>:<div className="notification-list">{notifications.map((notification)=><article className={"notification-card "+(!notification.is_read?"is-unread":"")} key={notification.id}><span className="notification-symbol"><Icon name="bell" size={17}/></span><div className="notification-copy"><strong>{notification.title}</strong><p>{notification.message}</p><small>{new Date(notification.created_at).toLocaleString(language==="en"?"en-IN":language)}</small></div><div className="notification-actions">{!notification.is_read&&<button type="button" className="btn btn-outline btn-small" onClick={()=>markNotificationRead(notification)}>{t("markRead")}</button>}{notification.href&&<button type="button" className="text-button" onClick={()=>markNotificationRead(notification)}>Open <Icon name="arrow" size={13}/></button>}</div></article>)}</div>}
       </section>}
 
+
+      {tab==="licence"&&user.role!=="admin"&&<section className="page-content licence-page">
+        <div className="section-heading"><div><h2>Drug licence verification</h2><p>Submit the licence for your licensed business premises. Government-record checking is completed by an authorised administrator.</p></div></div>
+        {licenceHistory[0]&&<div className="licence-current panel">
+          <div className="licence-current-head"><div><span className="eyebrow">LATEST SUBMISSION</span><h3>{licenceHistory[0].licence_number}</h3></div><Status value={licenceHistory[0].status}/></div>
+          <div className="licence-summary-grid">
+            <div><small>Licence form</small><strong>Form {licenceHistory[0].licence_form}</strong></div>
+            <div><small>State</small><strong>{licenceHistory[0].licence_state}</strong></div>
+            <div><small>Submitted</small><strong>{new Date(licenceHistory[0].submitted_at).toLocaleDateString("en-IN")}</strong></div>
+          </div>
+          <a className="btn btn-outline btn-small" href={"/api/licence/submissions/"+licenceHistory[0].id+"/document"} target="_blank" rel="noreferrer"><Icon name="clipboard" size={14}/> Open submitted document</a>
+          <p className="licence-hint">Uploading a document does not make the business verified. Your account is activated only after the official-source check is recorded.</p>
+          {(licenceHistory[0].events||[]).length>0&&<div className="licence-timeline"><strong>Verification history</strong>{licenceHistory[0].events.map(event=><div className="licence-event" key={event.id}><span className="licence-event-dot"></span><div><strong>{String(event.event_type).replaceAll("_"," ")}</strong><small>{event.notes||event.reference||"Status updated"} · {new Date(event.created_at).toLocaleString("en-IN")}</small></div></div>)}</div>}
+        </div>}
+        <form className="panel licence-submit-panel" onSubmit={submitLicence}>
+          <div className="panel-title"><div><h3>{licenceHistory.length?"Submit an updated licence":"Submit your drug licence"}</h3><p>First release supports Uttar Pradesh retail and wholesale licences.</p></div><span className="licence-step">01 / DOCUMENT</span></div>
+          <div className="form-grid">
+            <Field label="Drug licence number"><input required maxLength="100" value={licenceFormData.licenceNumber} onChange={e=>setLicenceFormData({...licenceFormData,licenceNumber:e.target.value})} placeholder="Enter exactly as printed on licence"/></Field>
+            <Field label="Licence form"><select required value={licenceFormData.licenceForm} onChange={e=>setLicenceFormData({...licenceFormData,licenceForm:e.target.value})}>{(user.role==="supplier"?[["20B","Form 20B · Wholesale"],["21B","Form 21B · Wholesale"]]:[["20","Form 20 · Retail"],["21","Form 21 · Retail"]]).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></Field>
+            <Field label="Licensing state"><input value="Uttar Pradesh" readOnly/></Field>
+            <Field label="Licence holder / firm name"><input required maxLength="160" value={licenceFormData.licenceHolderName} onChange={e=>setLicenceFormData({...licenceFormData,licenceHolderName:e.target.value})} placeholder="Name as shown on licence"/></Field>
+            <Field label="Competent person / pharmacist (if applicable)"><input maxLength="160" value={licenceFormData.competentPersonName} onChange={e=>setLicenceFormData({...licenceFormData,competentPersonName:e.target.value})} placeholder="Enter name where applicable"/></Field>
+          </div>
+          <Field label="Licensed premises address"><textarea required minLength="8" maxLength="500" rows="3" value={licenceFormData.premisesAddress} onChange={e=>setLicenceFormData({...licenceFormData,premisesAddress:e.target.value})} placeholder="Full address exactly matching the licensed premises"/></Field>
+          <div className="licence-upload-box">
+            <div><strong>Licence document</strong><small>PDF, JPG, PNG or WebP · Maximum 5 MB</small></div>
+            <input id="licence-document-input" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" required onChange={e=>setLicenceFile(e.target.files?.[0]||null)}/>
+            {licenceFile&&<span className="licence-file-name"><Icon name="clipboard" size={14}/>{licenceFile.name} · {(licenceFile.size/1024/1024).toFixed(2)} MB</span>}
+          </div>
+          <div className="licence-privacy-note"><Icon name="shield" size={17}/><span>Your document is stored privately and visible only to your business account and authorised Pharma Connect administrators.</span></div>
+          <button type="submit" className="btn btn-primary" disabled={busy||!licenceFile}>{busy?"Submitting…":"Submit licence for verification"} <Icon name="arrow" size={15}/></button>
+        </form>
+        {licenceHistory.length>1&&<section className="panel"><h3>Previous submissions</h3><div className="simple-list">{licenceHistory.slice(1).map(record=><div className="list-row" key={record.id}><div className="list-main"><strong>{record.licence_number} · Form {record.licence_form}</strong><small>{record.document_name} · {new Date(record.submitted_at).toLocaleDateString("en-IN")}</small></div><Status value={record.status}/></div>)}</div></section>}
+      </section>}
+
       {tab==="orders"&&<section className="page-content">
         <div className="section-heading"><div><h2>{t("myOrders")}</h2><p>Follow each supplier order from confirmation to delivery.</p></div></div>
         {orders.length===0?<Empty text={t("noOrders")}/>:<div className="orders-grid">{orders.map((order)=><div className="order-card" key={order.id}><div className="quote-card-head"><div><strong>{order.order_number}</strong><small>{user.role==="supplier"?order.retailer_business:order.supplier_business}</small></div><Status value={order.status}/></div><div className="order-total"><span>{t("total")}</span><strong>{money(order.total_amount)}</strong></div><div className="order-items">{(order.items||[]).map((item,index)=><small key={index}>{item.productName} · {item.quantity} × {money(item.unitPrice)}</small>)}</div>
@@ -530,7 +625,41 @@ export default function App() {
           </div></>:<Empty text={t("pendingNotice")}/>}
       </section>}
 
-      {tab==="verification"&&user.role==="admin"&&<section className="page-content"><div className="section-heading"><div><h2>{t("verification")}</h2><p>Review business accounts before enabling orders.</p></div></div>{users.length===0?<Empty text="No business accounts yet."/>:<div className="simple-list">{users.map((target)=><div className="list-row admin-row" key={target.id}><span className="list-icon"><Icon name={target.role==="supplier"?"store":"users"}/></span><div className="list-main"><strong>{target.business_name||target.full_name}</strong><small>{target.role} · {target.city} · {target.email} · licence: {target.drug_license_number||"not provided"}</small></div><Status value={target.status}/><button type="button" className="btn btn-primary btn-small" disabled={busy||target.status==="active"||!target.drug_license_number} onClick={()=>verifyUser(target,"active")}>{t("approve")}</button><button type="button" className="btn btn-outline btn-small" disabled={busy||target.status==="pending_verification"} onClick={()=>verifyUser(target,"pending_verification")}>{t("cancel")}</button></div>)}</div>}</section>}
+
+      {tab==="verification"&&user.role==="admin"&&<section className="page-content licence-admin-page">
+        <div className="section-heading"><div><h2>Drug licence verification centre</h2><p>Check the licensing authority's record before approving a business. No live government API is connected in this release.</p></div><span className="quantity-pill">{adminLicenceSubmissions.filter(item=>["submitted","under_review","needs_correction"].includes(item.status)).length} to review</span></div>
+        <div className="licence-authority-links">
+          <a href="https://fsdaup.gov.in/OnlineLicensing/FrmThirdPartyVarification.aspx" target="_blank" rel="noreferrer">Open UP FSDA third-party verification <Icon name="arrow" size={13}/></a>
+          <a href="https://statedrugs.gov.in/SFDA/available-live-service?tab=cos" target="_blank" rel="noreferrer">Open ONDLS services <Icon name="arrow" size={13}/></a>
+        </div>
+        {businessesNeedingSubmission.length>0&&<section className="panel"><div className="panel-title"><div><h3>Waiting for document upload</h3><p>These businesses have not submitted a licence document yet.</p></div><Status value="pending"/></div><div className="simple-list">{businessesNeedingSubmission.map(target=><div className="list-row" key={target.id}><div className="list-main"><strong>{target.business_name||target.full_name}</strong><small>{target.role} · {target.city} · {target.email} · licence number: {target.drug_license_number||"not provided"}</small></div><Status value={target.status}/></div>)}</div></section>}
+        {adminLicenceSubmissions.length===0?<Empty text="No drug licence documents have been submitted yet."/>:<div className="licence-review-list">{adminLicenceSubmissions.map(submission=>{
+          const draft=reviewDrafts[submission.id]||{};
+          return <article className="panel licence-review-card" key={submission.id}>
+            <div className="licence-review-head"><div><span className="eyebrow">{submission.role==="supplier"?"WHOLESALER":"MEDICAL STORE"} · {submission.city||"Uttar Pradesh"}</span><h3>{submission.business_name||submission.full_name}</h3><small>{submission.full_name} · {submission.email}</small></div><Status value={submission.status}/></div>
+            <div className="licence-summary-grid">
+              <div><small>Licence number</small><strong>{submission.licence_number}</strong></div>
+              <div><small>Licence type</small><strong>Form {submission.licence_form}</strong></div>
+              <div><small>Licence holder</small><strong>{submission.licence_holder_name}</strong></div>
+            </div>
+            <div className="licence-address"><strong>Licensed premises</strong><span>{submission.premises_address}</span>{submission.competent_person_name&&<small>Competent person / pharmacist: {submission.competent_person_name}</small>}</div>
+            <div className="licence-document-row"><span><Icon name="clipboard" size={16}/><span><strong>{submission.document_name}</strong><small>Uploaded {new Date(submission.submitted_at).toLocaleString("en-IN")} · SHA-256 {submission.document_sha256}</small></span></span><a className="btn btn-outline btn-small" href={"/api/licence/submissions/"+submission.id+"/document"} target="_blank" rel="noreferrer">Open document <Icon name="arrow" size={13}/></a></div>
+            <div className="licence-review-fields">
+              <Field label="Official verification source"><select value={draft.source||"up_fsda_directory"} onChange={e=>updateReviewDraft(submission.id,"source",e.target.value)}><option value="up_fsda_directory">UP FSDA directory</option><option value="ondls">ONDLS</option><option value="authority_confirmation">Licensing authority confirmation</option></select></Field>
+              <Field label="Official record reference / URL"><input value={draft.reference||submission.verification_reference||""} onChange={e=>updateReviewDraft(submission.id,"reference",e.target.value)} placeholder="Paste official record URL or reference number"/></Field>
+              <Field label="Review notes"><textarea rows="2" value={draft.notes||""} onChange={e=>updateReviewDraft(submission.id,"notes",e.target.value)} placeholder="Record which licence number, firm name and premises details matched"/></Field>
+            </div>
+            <label className="licence-attestation"><input type="checkbox" checked={!!draft.sourceChecked} onChange={e=>updateReviewDraft(submission.id,"sourceChecked",e.target.checked)}/><span>I checked the selected official source and matched the licence number, business name and licensed premises.</span></label>
+            <div className="licence-review-actions">
+              <button type="button" className="btn btn-outline btn-small" disabled={busy} onClick={()=>reviewLicence(submission,"under_review")}>Mark under review</button>
+              <button type="button" className="btn btn-outline btn-small" disabled={busy} onClick={()=>reviewLicence(submission,"needs_correction")}>Needs correction</button>
+              <button type="button" className="btn btn-outline btn-small licence-reject" disabled={busy} onClick={()=>reviewLicence(submission,"rejected")}>Reject</button>
+              <button type="button" className="btn btn-primary btn-small" disabled={busy||!draft.sourceChecked||!(draft.reference||"").trim()||!(draft.notes||"").trim()} onClick={()=>reviewLicence(submission,"verified")}><Icon name="shield" size={14}/> Verify and activate</button>
+            </div>
+            {(submission.events||[]).length>0&&<details className="licence-audit"><summary>View audit history ({submission.events.length})</summary><div>{submission.events.map(event=><p key={event.id}><strong>{String(event.event_type).replaceAll("_"," ")}</strong> · {new Date(event.created_at).toLocaleString("en-IN")}<br/><small>{event.notes||event.reference||"No additional note"}</small></p>)}</div></details>}
+          </article>;
+        })}</div>}
+      </section>}
 
       {tab==="catalogue"&&user.role==="admin"&&<section className="page-content"><div className="section-heading"><div><h2>{t("catalogue")}</h2><p>Add exact medicine identities for retailer search.</p></div></div><div className="panel"><div className="form-grid"><Field label={t("productName")}><input required value={medicineForm.productName} onChange={(e)=>setMedicineForm({...medicineForm,productName:e.target.value})}/></Field><Field label="Brand name"><input value={medicineForm.brandName} onChange={(e)=>setMedicineForm({...medicineForm,brandName:e.target.value})}/></Field><Field label="Salt / composition"><input value={medicineForm.salt} onChange={(e)=>setMedicineForm({...medicineForm,salt:e.target.value})}/></Field><Field label={t("strength")}><input required value={medicineForm.strength} onChange={(e)=>setMedicineForm({...medicineForm,strength:e.target.value})}/></Field><Field label={t("dosageForm")}><input required value={medicineForm.dosageForm} onChange={(e)=>setMedicineForm({...medicineForm,dosageForm:e.target.value})}/></Field><Field label={t("packSize")}><input required value={medicineForm.packSize} onChange={(e)=>setMedicineForm({...medicineForm,packSize:e.target.value})}/></Field><Field label={t("manufacturer")}><input value={medicineForm.manufacturer} onChange={(e)=>setMedicineForm({...medicineForm,manufacturer:e.target.value})}/></Field></div><button type="button" className="btn btn-primary" disabled={busy} onClick={addMedicine}>{t("addMedicine")}</button></div></section>}
 

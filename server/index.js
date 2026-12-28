@@ -10,6 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureSchema, pool } from "./db.js";
 import { rankSupplierQuotes } from "./recommendations.js";
+import { createLicenceRouter } from "./licence-routes.js";
 
 const app = express();
 const PORT = Number(process.env.PORT || 10000);
@@ -18,7 +19,7 @@ if (!JWT_SECRET || JWT_SECRET.length < 32) throw new Error("JWT_SECRET must cont
 
 app.set("trust proxy", 1);
 app.use(helmet());
-app.use(express.json({ limit: "1mb" }));
+app.use(express.json({ limit: "7mb" }));
 app.use(cookieParser());
 
 const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 15, standardHeaders: "draft-8", legacyHeaders: false });
@@ -91,6 +92,8 @@ async function notify(userId, title, message, href) {
     [userId,title,message,href || null]
   );
 }
+
+app.use("/api", createLicenceRouter({ pool, authenticate, requireRole, notify }));
 
 app.get("/api/health", asyncRoute(async (_req, res) => {
   await pool.query("SELECT 1");
@@ -563,9 +566,16 @@ app.patch("/api/admin/users/:id/status", authenticate, requireRole("admin"), asy
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const business = await client.query("SELECT drug_license_number FROM business_profiles WHERE user_id=$1 FOR UPDATE",[req.params.id]);
-    if (status === "active" && (!business.rowCount || !String(business.rows[0].drug_license_number || "").trim())) {
-      throw new Error("A drug licence number must be recorded before activating this business.");
+    if (status === "active") {
+      const verified = await client.query(
+        "SELECT id FROM licence_submissions WHERE user_id=$1 AND status='verified' " +
+        "AND verification_source IN ('up_fsda_directory','ondls','authority_confirmation') " +
+        "AND COALESCE(verification_reference,'')<>'' ORDER BY submitted_at DESC LIMIT 1",
+        [req.params.id]
+      );
+      if (!verified.rowCount) {
+        throw new Error("A business can only be activated after an official-source licence review is recorded in the Licence Verification Centre.");
+      }
     }
     const result = await client.query("UPDATE users SET status=$1,updated_at=NOW() WHERE id=$2 AND role<>'admin' RETURNING id",[status,req.params.id]);
     if (!result.rowCount) throw new Error("Business account not found.");

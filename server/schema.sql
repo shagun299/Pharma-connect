@@ -165,3 +165,45 @@ CREATE INDEX IF NOT EXISTS orders_retailer_idx ON orders(retailer_id, created_at
 CREATE INDEX IF NOT EXISTS orders_supplier_idx ON orders(supplier_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS inventory_supplier_idx ON inventory(supplier_id, medicine_id);
 CREATE INDEX IF NOT EXISTS notifications_user_idx ON notifications(user_id, created_at DESC);
+
+
+-- Private business drug-licence submissions. Document bytes stay server-side.
+CREATE TABLE IF NOT EXISTS licence_submissions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  licence_number TEXT NOT NULL,
+  licence_form TEXT NOT NULL CHECK (licence_form IN ('20','21','20B','21B')),
+  licence_state TEXT NOT NULL DEFAULT 'Uttar Pradesh',
+  premises_address TEXT NOT NULL,
+  licence_holder_name TEXT NOT NULL,
+  competent_person_name TEXT,
+  document_name TEXT NOT NULL,
+  document_mime_type TEXT NOT NULL CHECK (document_mime_type IN ('application/pdf','image/jpeg','image/png','image/webp')),
+  document_data BYTEA NOT NULL,
+  document_sha256 CHAR(64) NOT NULL,
+  status TEXT NOT NULL DEFAULT 'submitted'
+    CHECK (status IN ('submitted','under_review','needs_correction','verified','rejected','suspended')),
+  verification_source TEXT NOT NULL DEFAULT 'not_checked'
+    CHECK (verification_source IN ('not_checked','up_fsda_directory','ondls','authority_confirmation','manual_document_review')),
+  verification_reference TEXT,
+  verification_notes TEXT,
+  submitted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  reviewed_at TIMESTAMPTZ,
+  reviewed_by UUID REFERENCES users(id),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS licence_submissions_user_idx ON licence_submissions(user_id, submitted_at DESC);
+CREATE INDEX IF NOT EXISTS licence_submissions_status_idx ON licence_submissions(status, submitted_at DESC);
+
+CREATE TABLE IF NOT EXISTS licence_verification_events (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  submission_id UUID NOT NULL REFERENCES licence_submissions(id) ON DELETE CASCADE,
+  actor_id UUID REFERENCES users(id),
+  event_type TEXT NOT NULL CHECK (event_type IN ('submitted','under_review','needs_correction','verified','rejected','suspended')),
+  verification_source TEXT NOT NULL DEFAULT 'not_checked',
+  reference TEXT,
+  notes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS licence_events_submission_idx ON licence_verification_events(submission_id, created_at ASC);

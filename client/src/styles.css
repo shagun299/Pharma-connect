@@ -777,3 +777,52 @@ button.pos-activity-row:hover{background:#f8faf8}
 .inventory-stock-list{display:grid;border-top:1px solid #edf0ed}.inventory-stock-row{display:flex;align-items:center;gap:10px;padding:11px 2px;border-bottom:1px solid #edf0ed;min-width:0}.inventory-stock-main{display:grid;gap:4px;min-width:0;flex:1}.inventory-stock-main strong{font-size:11px;color:#2d3b32}.inventory-stock-main small,.inventory-stock-main span{font-size:9px;color:#7f8b82;line-height:1.4;overflow-wrap:anywhere}.inventory-stock-expiry{display:grid;justify-items:end;gap:5px;flex:none}.inventory-stock-expiry small{font-size:9px;color:#7f8b82;text-align:right}.reorder-button{margin-top:8px}
 @media(max-width:600px){.split-quote-line{grid-template-columns:minmax(0,1fr) 104px;gap:8px}.allocation-submit{align-items:stretch;flex-direction:column}.allocation-submit .btn{width:100%}.notification-card{flex-wrap:wrap}.notification-actions{width:100%;justify-content:flex-end}.inventory-toolbar{align-items:stretch;flex-direction:column}.inventory-toolbar>input{width:100%}.inventory-health{padding:10px}.inventory-health-metrics{gap:5px}.inventory-health-metric{padding:8px}.inventory-health-metric strong{font-size:18px}.inventory-health-metric span{font-size:8px;line-height:1.3}.inventory-stock-row{align-items:flex-start;flex-wrap:wrap}.inventory-stock-expiry{margin-left:auto}}
 @media(max-width:380px){.quote-section-head{flex-direction:column}.split-quote-line{grid-template-columns:1fr 92px}.inventory-filters button{font-size:8px;padding:6px}}
+
+
+/* Drug licence submission and review centre */
+.licence-page,.licence-admin-page{display:grid;gap:14px;max-width:1180px}
+.licence-current,.licence-submit-panel,.licence-review-card{padding:17px}
+.licence-current-head,.licence-review-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.licence-current-head h3,.licence-review-head h3{margin:5px 0;color:#27382e;font-size:17px;overflow-wrap:anywhere}
+.licence-review-head small{color:#78867c;font-size:10px}
+.licence-summary-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:15px 0}
+.licence-summary-grid>div{display:grid;gap:5px;min-width:0;padding:10px 11px;border:1px solid #e8eee8;border-radius:9px;background:#f9fbf9}
+.licence-summary-grid small{color:#819087;font-size:9px}
+.licence-summary-grid strong{color:#2f4035;font-size:11px;overflow-wrap:anywhere}
+.licence-hint{margin:12px 0 0;color:#6d7b71;font-size:10px;line-height:1.6}
+.licence-step{flex:none;color:#6b8872;font-size:9px;font-weight:850;letter-spacing:.12em}
+.licence-upload-box{display:grid;gap:9px;margin:14px 0;padding:14px;border:1px dashed #b9cdbd;border-radius:10px;background:#f8fbf8}
+.licence-upload-box>div{display:grid;gap:4px}.licence-upload-box strong{font-size:12px;color:#2c4032}.licence-upload-box small{font-size:10px;color:#7a897e}
+.licence-upload-box input{max-width:100%;font-size:11px}
+.licence-file-name{display:flex;align-items:center;gap:7px;color:#326c47;font-size:10px;overflow-wrap:anywhere}
+.licence-privacy-note{display:flex;align-items:flex-start;gap:8px;margin:12px 0;padding:10px 11px;border-radius:8px;background:#eff6f0;color:#58715d;font-size:10px;line-height:1.55}
+.licence-privacy-note svg{flex:none}
+.licence-timeline{display:grid;gap:10px;margin-top:15px;padding-top:13px;border-top:1px solid #edf0ed}
+.licence-timeline>strong{font-size:11px;color:#35463a}
+.licence-event{display:flex;gap:9px;align-items:flex-start}.licence-event-dot{width:8px;height:8px;margin-top:4px;border-radius:50%;background:#4b8b60;flex:none}
+.licence-event>div{display:grid;gap:3px}.licence-event strong{font-size:10px;text-transform:capitalize;color:#3c5142}.licence-event small{font-size:9px;line-height:1.5;color:#839087}
+.licence-authority-links{display:flex;flex-wrap:wrap;gap:9px}
+.licence-authority-links a{display:inline-flex;align-items:center;gap:7px;padding:9px 11px;border:1px solid #dce7de;border-radius:8px;background:#fff;color:#276a42;font-size:10px;font-weight:800;text-decoration:none}
+.licence-review-list{display:grid;gap:12px}
+.licence-review-card{display:grid;gap:13px}
+.licence-address{display:grid;gap:5px;padding:10px 11px;border-radius:8px;background:#f8faf8}
+.licence-address strong{font-size:10px;color:#647369}.licence-address span{font-size:11px;color:#34463a;line-height:1.55}.licence-address small{font-size:9px;color:#849087}
+.licence-document-row,.licence-document-row>span{display:flex;align-items:center;gap:9px;min-width:0}
+.licence-document-row{justify-content:space-between;flex-wrap:wrap;padding:10px 0;border-top:1px solid #edf0ed;border-bottom:1px solid #edf0ed}
+.licence-document-row>span>span{display:grid;gap:3px;min-width:0}.licence-document-row strong{font-size:10px;color:#334438;overflow-wrap:anywhere}.licence-document-row small{font-size:8px;color:#869187;overflow-wrap:anywhere}
+.licence-review-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.licence-review-fields .field:last-child{grid-column:1/-1}
+.licence-attestation{display:flex;align-items:flex-start;gap:8px;color:#607166;font-size:10px;line-height:1.55}.licence-attestation input{margin:2px 0 0;flex:none}
+.licence-review-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:7px;padding-top:5px}
+.licence-reject{color:#a34239!important;border-color:#e7c7c2!important}
+.licence-audit{padding-top:8px;border-top:1px solid #edf0ed;color:#54665a;font-size:10px}
+.licence-audit summary{cursor:pointer;font-weight:800}.licence-audit p{margin:9px 0;line-height:1.6}.licence-audit small{color:#7c887f}
+@media(max-width:650px){
+  .licence-current,.licence-submit-panel,.licence-review-card{padding:12px}
+  .licence-summary-grid{grid-template-columns:1fr 1fr}
+  .licence-summary-grid>div:last-child:nth-child(3){grid-column:1/-1}
+  .licence-review-fields{grid-template-columns:1fr}
+  .licence-review-fields .field:last-child{grid-column:auto}
+  .licence-review-actions{justify-content:stretch}
+  .licence-review-actions button{flex:1 1 130px}
+  .licence-document-row{align-items:flex-start}
+}
